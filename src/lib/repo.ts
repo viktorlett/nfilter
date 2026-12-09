@@ -1,85 +1,121 @@
 import "server-only";
-import type { PoolConnection, RowDataPacket } from "mysql2/promise";
-import { exec, query, transaction } from "./db";
+import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { columns as columnsT, databases, recordIndex, records, viewCellValues, viewColumns as viewColumnsT, viewForms, views as viewsT } from "@/db/schema";
+import { db, type Tx } from "./db";
+import { autoIndex, clearIndexRows, refreshIndexRows, jsonPath } from "./indexing";
 import { badRequest, notFound } from "./errors";
-import { compileFilter, compileSort } from "./filters";
-import type { ColumnInput } from "./schemas";
-import type {
-  CellValue,
-  Column,
-  DatabaseDetail,
-  DatabaseSummary,
-  DataRecord,
-  FilterGroup,
-  RecordData,
-  SortRule,
-  View,
-} from "./types";
+import { compileFilter, compileScope, compileSort, indexedSortColumn } from "./filters";
+import type { CellInput, ColumnInput } from "./schemas";
+import { emptyFilter, MAX_VIEW_COLUMNS, type RowScope, type CellValue, type Column, type ViewForm, type DatabaseDetail, type DatabaseSummary, type DataRecord, type FilterGroup, type RecordData, type SortRule, type View } from "./types";
 import { parseValue, slugifyKey } from "./values";
+import { scopeForStep } from "./row-scope";
+import { combineFilters, splitFilter } from "./view-chain";
+import { mergeViewData, stripColumnRefs } from "./view-columns";
 
 // ---------- mapping ----------
 
-const json = <T>(v: unknown, fallback: T): T => {
-  if (v === null || v === undefined) return fallback;
-  return (typeof v === "string" ? JSON.parse(v) : v) as T;
-};
+type ColumnRow = typeof columnsT.$inferSelect;
+type ViewRow = typeof viewsT.$inferSelect;
+type ViewColumnRow = typeof viewColumnsT.$inferSelect;
 
-function toColumn(r: RowDataPacket): Column {
-  return {
-    id: r.id,
-    databaseId: r.database_id,
-    name: r.name,
-    key: r.key,
-    type: r.type,
-    required: !!r.required,
-    options: json<string[]>(r.options, []),
-    position: r.position,
-  };
+const toColumn = (r: ColumnRow): Column => ({
+  id: r.id,
+  databaseId: r.databaseId,
+  name: r.name,
+  key: r.key,
+  type: r.type,
+  required: r.required,
+  options: r.options ?? [],
+  position: r.position,
+  indexStatus: r.indexStatus,
+  indexError: r.indexError,
+});
+
+const toView = (r: ViewRow, cols: Column[] = [], forms: ViewForm[] = []): View => ({
+  id: r.id,
+  databaseId: r.databaseId,
+  name: r.name,
+  filter: r.filter,
+  sorts: r.sorts,
+  parentViewId: r.parentViewId ?? null,
+  parentFilter: r.parentFilter ?? null,
+  rowLimit: r.rowLimit ?? null,
+  parentScope: r.parentScope ?? null,
+  columns: cols,
+  forms,
+});
+
+export const toViewForm = (r: typeof viewForms.$inferSelect): ViewForm => ({
+  id: r.id,
+  viewId: r.viewId,
+  name: r.name,
+  key: r.key,
+  provider: r.provider,
+  formUrl: r.formUrl,
+  identifierKey: r.identifierKey,
+  prefill: r.prefill ?? {},
+  createdAt: r.createdAt,
+});
+
+async function loadViewForms(viewIds: number[]): Promise<Map<number, ViewForm[]>> {
+  const out = new Map<number, ViewForm[]>(viewIds.map((id) => [id, []]));
+  if (!viewIds.length) return out;
+  const rows = await db().select().from(viewForms).where(inArray(viewForms.viewId, viewIds)).orderBy(asc(viewForms.id));
+  for (const r of rows) out.get(r.viewId)!.push(toViewForm(r));
+  return out;
 }
 
-function toView(r: RowDataPacket): View {
-  return {
-    id: r.id,
-    databaseId: r.database_id,
-    name: r.name,
-    filter: json<FilterGroup>(r.filter, { type: "group", conjunction: "and", children: [] }),
-    sorts: json<SortRule[]>(r.sorts, []),
-  };
-}
+/** View columns look like database columns to filters, the grid and value parsing; they are never required or indexed. */
+const toViewColumn = (r: ViewColumnRow, databaseId: number): Column => ({
+  id: r.id,
+  databaseId,
+  viewId: r.viewId,
+  name: r.name,
+  key: r.key,
+  type: r.type,
+  required: false,
+  options: r.options ?? [],
+  position: r.position,
+  indexStatus: "none",
+  indexError: null,
+});
 
-function toRecord(r: RowDataPacket): DataRecord {
-  return { id: Number(r.id), data: json<RecordData>(r.data, {}), createdAt: r.created_at };
-}
+const dedupe = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 
 // ---------- databases ----------
 
-export async function listDatabases(): Promise<DatabaseSummary[]> {
-  const rows = await query(
-    `SELECT d.id, d.name, d.description, d.created_at,
-       (SELECT COUNT(*) FROM nf_records r WHERE r.database_id = d.id) AS record_count,
-       (SELECT COUNT(*) FROM nf_views v WHERE v.database_id = d.id) AS view_count
-     FROM nf_databases d ORDER BY d.updated_at DESC, d.id DESC`,
-  );
-  return rows.map((r) => ({
-    id: r.id,
-    name: r.name,
-    description: r.description,
-    createdAt: r.created_at,
-    recordCount: Number(r.record_count),
-    viewCount: Number(r.view_count),
-  }));
+export async function listDatabases(workspaceId: number): Promise<DatabaseSummary[]> {
+  const rows = await db()
+    .select({
+      id: databases.id,
+      name: databases.name,
+      description: databases.description,
+      createdAt: databases.createdAt,
+      // Fully qualified on purpose: Drizzle renders columns unqualified inside select(), and an
+      // unqualified `id` in the subquery would bind to the subquery's own table.
+      recordCount: sql<number>`(SELECT COUNT(*) FROM records r WHERE r.database_id = nf_databases.id)`,
+      viewCount: sql<number>`(SELECT COUNT(*) FROM nf_views v WHERE v.database_id = nf_databases.id)`,
+    })
+    .from(databases)
+    .where(eq(databases.workspaceId, workspaceId))
+    .orderBy(desc(databases.updatedAt), desc(databases.id));
+  return rows.map((r) => ({ ...r, recordCount: Number(r.recordCount), viewCount: Number(r.viewCount) }));
 }
 
 export async function getColumns(databaseId: number): Promise<Column[]> {
-  const rows = await query("SELECT * FROM nf_columns WHERE database_id = ? ORDER BY position, id", [databaseId]);
+  const rows = await db()
+    .select()
+    .from(columnsT)
+    .where(eq(columnsT.databaseId, databaseId))
+    .orderBy(asc(columnsT.position), asc(columnsT.id));
   return rows.map(toColumn);
 }
 
 export async function getDatabase(id: number): Promise<DatabaseDetail> {
-  const [db] = await query("SELECT * FROM nf_databases WHERE id = ?", [id]);
-  if (!db) throw notFound("Database not found");
-  const [columns, views] = await Promise.all([getColumns(id), listViews(id)]);
-  return { id: db.id, name: db.name, description: db.description, columns, views };
+  const [row] = await db().select().from(databases).where(eq(databases.id, id));
+  if (!row) throw notFound("Database not found");
+  const [cols, vs] = await Promise.all([getColumns(id), listViews(id)]);
+  return { id: row.id, name: row.name, description: row.description, columns: cols, views: vs };
 }
 
 function uniqueKey(name: string, taken: Set<string>): string {
@@ -90,77 +126,94 @@ function uniqueKey(name: string, taken: Set<string>): string {
   return key;
 }
 
-async function insertColumn(
-  conn: PoolConnection,
-  databaseId: number,
-  col: ColumnInput,
-  key: string,
-  position: number,
-): Promise<void> {
-  await conn.query(
-    "INSERT INTO nf_columns (database_id, name, `key`, type, required, options, position) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [databaseId, col.name, key, col.type, col.required ? 1 : 0, JSON.stringify(dedupe(col.options)), position],
-  );
+async function insertColumn(tx: Tx, databaseId: number, col: ColumnInput, key: string, position: number) {
+  await tx.insert(columnsT).values({
+    databaseId,
+    name: col.name,
+    key,
+    type: col.type,
+    required: col.required,
+    options: dedupe(col.options),
+    position,
+  });
 }
 
-const dedupe = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
-
-export async function createDatabase(input: {
-  name: string;
-  description?: string | null;
-  columns: ColumnInput[];
-}): Promise<number> {
+export async function createDatabase(
+  workspaceId: number,
+  input: { name: string; description?: string | null; columns: ColumnInput[] },
+): Promise<number> {
   const names = input.columns.map((c) => c.name.toLowerCase());
   const dup = names.find((n, i) => names.indexOf(n) !== i);
   if (dup) throw badRequest(`Column name "${dup}" is used twice`);
-  return transaction(async (conn) => {
-    const [res] = await conn.query("INSERT INTO nf_databases (name, description) VALUES (?, ?)", [
-      input.name,
-      input.description ?? null,
-    ]);
-    const id = (res as { insertId: number }).insertId;
+  const databaseId = await db().transaction(async (tx) => {
+    const [{ id }] = await tx
+      .insert(databases)
+      .values({ workspaceId, name: input.name, description: input.description ?? null })
+      .$returningId();
     const taken = new Set<string>();
-    for (const [i, col] of input.columns.entries()) {
-      await insertColumn(conn, id, col, uniqueKey(col.name, taken), i);
-    }
+    for (const [i, col] of input.columns.entries()) await insertColumn(tx, id, col, uniqueKey(col.name, taken), i);
     return id;
   });
+  await autoIndex(await getColumns(databaseId));
+  return databaseId;
 }
 
 export async function updateDatabase(id: number, input: { name?: string; description?: string | null }) {
   await getDatabase(id);
-  const sets: string[] = [];
-  const params: unknown[] = [];
-  if (input.name !== undefined) {
-    sets.push("name = ?");
-    params.push(input.name);
-  }
-  if (input.description !== undefined) {
-    sets.push("description = ?");
-    params.push(input.description);
-  }
-  if (sets.length) await exec(`UPDATE nf_databases SET ${sets.join(", ")} WHERE id = ?`, [...params, id]);
+  const set: Partial<typeof databases.$inferInsert> = {};
+  if (input.name !== undefined) set.name = input.name;
+  if (input.description !== undefined) set.description = input.description;
+  if (Object.keys(set).length) await db().update(databases).set(set).where(eq(databases.id, id));
 }
 
 export async function deleteDatabase(id: number) {
-  const res = await exec("DELETE FROM nf_databases WHERE id = ?", [id]);
+  const [res] = await db().delete(databases).where(eq(databases.id, id));
   if (!res.affectedRows) throw notFound("Database not found");
 }
 
+const touch = (databaseId: number) =>
+  db().update(databases).set({ updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(databases.id, databaseId));
+
 // ---------- columns ----------
 
+async function countRecords(databaseId: number, where?: SQL): Promise<number> {
+  const [{ n }] = await db()
+    .select({ n: count() })
+    .from(records)
+    .where(and(eq(records.databaseId, databaseId), where));
+  return Number(n);
+}
+
+/** Every view column of a database, with its view's name (for clash checks between the two kinds of column). */
+async function allViewColumns(databaseId: number) {
+  return db()
+    .select({ id: viewColumnsT.id, key: viewColumnsT.key, name: viewColumnsT.name, viewName: viewsT.name })
+    .from(viewColumnsT)
+    .innerJoin(viewsT, eq(viewsT.id, viewColumnsT.viewId))
+    .where(eq(viewsT.databaseId, databaseId));
+}
+
+/** A database column is visible in every view, so its name can't be taken by any view's own column. */
+async function assertNoViewColumnNamed(databaseId: number, name: string) {
+  const clash = (await allViewColumns(databaseId)).find((c) => c.name.toLowerCase() === name.toLowerCase());
+  if (clash) throw badRequest(`A column named "${name}" already exists in the view "${clash.viewName}"`);
+}
+
 export async function addColumn(databaseId: number, col: ColumnInput): Promise<Column> {
-  const columns = (await getDatabase(databaseId)).columns;
-  if (columns.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
+  const existing = (await getDatabase(databaseId)).columns;
+  if (existing.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
     throw badRequest(`A column named "${col.name}" already exists`);
   }
-  if (col.required) {
-    const [{ n }] = await query("SELECT COUNT(*) AS n FROM nf_records WHERE database_id = ?", [databaseId]);
-    if (Number(n) > 0) throw badRequest("A new column can't be required while the database has rows");
+  await assertNoViewColumnNamed(databaseId, col.name);
+  if (col.required && (await countRecords(databaseId)) > 0) {
+    throw badRequest("A new column can't be required while the database has rows");
   }
-  const key = uniqueKey(col.name, new Set(columns.map((c) => c.key)));
-  const position = columns.reduce((m, c) => Math.max(m, c.position), -1) + 1;
-  await transaction((conn) => insertColumn(conn, databaseId, col, key, position));
+  const viewKeys = (await allViewColumns(databaseId)).map((c) => c.key);
+  const key = uniqueKey(col.name, new Set([...existing.map((c) => c.key), ...viewKeys]));
+  const position = existing.reduce((m, c) => Math.max(m, c.position), -1) + 1;
+  await db().transaction((tx) => insertColumn(tx, databaseId, col, key, position));
+  const created = (await getColumns(databaseId)).find((c) => c.key === key)!;
+  await autoIndex([created]);
   return (await getColumns(databaseId)).find((c) => c.key === key)!;
 }
 
@@ -169,83 +222,59 @@ export async function updateColumn(
   columnId: number,
   input: { name?: string; required?: boolean; options?: string[]; position?: number },
 ) {
-  const columns = await getColumns(databaseId);
-  const col = columns.find((c) => c.id === columnId);
+  const cols = await getColumns(databaseId);
+  const col = cols.find((c) => c.id === columnId);
   if (!col) throw notFound("Column not found");
-  if (input.name && columns.some((c) => c.id !== columnId && c.name.toLowerCase() === input.name!.toLowerCase())) {
+  if (input.name && cols.some((c) => c.id !== columnId && c.name.toLowerCase() === input.name!.toLowerCase())) {
     throw badRequest(`A column named "${input.name}" already exists`);
   }
+  if (input.name && input.name.toLowerCase() !== col.name.toLowerCase()) await assertNoViewColumnNamed(databaseId, input.name);
   if (input.options && col.type === "select" && dedupe(input.options).length === 0) {
     throw badRequest("Select columns need at least one option");
   }
   if (input.required && !col.required) {
-    const [{ n }] = await query(
-      `SELECT COUNT(*) AS n FROM nf_records WHERE database_id = ? AND
-        (JSON_EXTRACT(data, ?) IS NULL OR JSON_TYPE(JSON_EXTRACT(data, ?)) = 'NULL' OR JSON_UNQUOTE(JSON_EXTRACT(data, ?)) = '')`,
-      [databaseId, ...Array(3).fill(`$."${col.key}"`)],
-    );
-    if (Number(n) > 0) throw badRequest(`${n} row(s) have no value for "${col.name}", so it can't be required yet`);
+    const raw = sql`JSON_EXTRACT(${records.data}, ${jsonPath(col.key)})`;
+    const empty = await countRecords(databaseId, sql`(${raw} IS NULL OR JSON_TYPE(${raw}) = 'NULL' OR JSON_UNQUOTE(${raw}) = '')`);
+    if (empty > 0) throw badRequest(`${empty} row(s) have no value for "${col.name}", so it can't be required yet`);
   }
-  const sets: string[] = [];
-  const params: unknown[] = [];
-  if (input.name !== undefined) {
-    sets.push("name = ?");
-    params.push(input.name);
-  }
-  if (input.required !== undefined) {
-    sets.push("required = ?");
-    params.push(input.required ? 1 : 0);
-  }
-  if (input.options !== undefined) {
-    sets.push("options = ?");
-    params.push(JSON.stringify(dedupe(input.options)));
-  }
-  if (input.position !== undefined) {
-    sets.push("position = ?");
-    params.push(input.position);
-  }
-  if (sets.length) await exec(`UPDATE nf_columns SET ${sets.join(", ")} WHERE id = ?`, [...params, columnId]);
+  const set: Partial<typeof columnsT.$inferInsert> = {};
+  if (input.name !== undefined) set.name = input.name;
+  if (input.required !== undefined) set.required = input.required;
+  if (input.options !== undefined) set.options = dedupe(input.options);
+  if (input.position !== undefined) set.position = input.position;
+  if (Object.keys(set).length) await db().update(columnsT).set(set).where(eq(columnsT.id, columnId));
 }
 
 export async function deleteColumn(databaseId: number, columnId: number) {
   const col = (await getColumns(databaseId)).find((c) => c.id === columnId);
   if (!col) throw notFound("Column not found");
-  await transaction(async (conn) => {
-    await conn.query("DELETE FROM nf_columns WHERE id = ?", [columnId]);
-    await conn.query("UPDATE nf_records SET data = JSON_REMOVE(data, ?) WHERE database_id = ?", [
-      `$."${col.key}"`,
-      databaseId,
-    ]);
+  if (col.indexStatus !== "none") await clearIndexRows(columnId); // in batches, not one giant cascade
+  await db().transaction(async (tx) => {
+    await tx.delete(columnsT).where(eq(columnsT.id, columnId));
+    await tx
+      .update(records)
+      .set({ data: sql`JSON_REMOVE(${records.data}, ${jsonPath(col.key)})` })
+      .where(eq(records.databaseId, databaseId));
+    // Drop filter conditions and sorts that referenced the column from saved views.
+    for (const v of await tx.select().from(viewsT).where(eq(viewsT.databaseId, databaseId))) {
+      await tx.update(viewsT).set(stripColumnRefs(v.filter, v.sorts, [col.key])).where(eq(viewsT.id, v.id));
+    }
   });
-  // Drop filter conditions and sorts that referenced the column from saved views.
-  for (const view of await listViews(databaseId)) {
-    const strip = (g: FilterGroup): FilterGroup => ({
-      ...g,
-      children: g.children
-        .filter((c) => c.type === "group" || c.columnKey !== col.key)
-        .map((c) => (c.type === "group" ? strip(c) : c)),
-    });
-    await exec("UPDATE nf_views SET filter = ?, sorts = ? WHERE id = ?", [
-      JSON.stringify(strip(view.filter)),
-      JSON.stringify(view.sorts.filter((s) => s.columnKey !== col.key)),
-      view.id,
-    ]);
-  }
 }
 
 // ---------- records ----------
 
 /** Validates input against the column definitions. Returns stored data or per-column errors. */
 export function validateRecord(
-  columns: Column[],
+  cols: Column[],
   input: Record<string, unknown>,
   { partial = false } = {},
 ): { data: RecordData; errors: Record<string, string> } {
   const data: RecordData = {};
   const errors: Record<string, string> = {};
-  const known = new Set(columns.map((c) => c.key));
+  const known = new Set(cols.map((c) => c.key));
   for (const key of Object.keys(input)) if (!known.has(key)) errors[key] = "is not a column of this database";
-  for (const col of columns) {
+  for (const col of cols) {
     if (partial && !(col.key in input)) continue;
     const r = parseValue(col, input[col.key]);
     if (r.ok) data[col.key] = r.value;
@@ -254,148 +283,432 @@ export function validateRecord(
   return { data, errors };
 }
 
-export async function queryRecords(
-  databaseId: number,
-  opts: { filter?: FilterGroup; sorts?: SortRule[]; page?: number; pageSize?: number },
-): Promise<{ records: DataRecord[]; total: number }> {
-  const columns = await getColumns(databaseId);
-  const where = compileFilter(opts.filter, columns);
-  const order = compileSort(opts.sorts, columns);
-  const pageSize = opts.pageSize ?? 50;
-  const offset = ((opts.page ?? 1) - 1) * pageSize;
-  const [rows, [{ total }]] = await Promise.all([
-    query(
-      `SELECT id, data, created_at FROM nf_records WHERE database_id = ? AND ${where.sql}
-       ORDER BY ${order.sql} LIMIT ? OFFSET ?`,
-      [databaseId, ...where.params, ...order.params, pageSize, offset],
-    ),
-    query(`SELECT COUNT(*) AS total FROM nf_records WHERE database_id = ? AND ${where.sql}`, [
-      databaseId,
-      ...where.params,
-    ]),
-  ]);
-  return { records: rows.map(toRecord), total: Number(total) };
+/** Row counts above this are reported as "100,000+" instead of being counted exactly. */
+export const DEFAULT_MAX_COUNT = 10_000;
+const maxCount = () => Number(process.env.NFILTER_COUNT_CAP) || DEFAULT_MAX_COUNT;
+
+/** Counts matching rows, stopping at MAX_COUNT + 1 so huge tables don't need a full scan. */
+async function cappedCount(where: SQL | undefined): Promise<{ total: number; totalCapped: boolean }> {
+  const inner = db()
+    .select({ one: sql<number>`1`.as("one") })
+    .from(records)
+    .where(where)
+    .limit(maxCount() + 1)
+    .as("capped");
+  const [{ n }] = await db().select({ n: count() }).from(inner);
+  const total = Number(n);
+  return { total: Math.min(total, maxCount()), totalCapped: total > maxCount() };
 }
 
-/** Streams every record matching a filter in batches (used by export and actions). */
+/** The scopes a query of a view stays inside: its parent's rows (for a step of a limited view). */
+const viewScopes = (view: View | null): RowScope[] => (view?.parentScope ? [view.parentScope] : []);
+
+export interface QueryResult {
+  records: DataRecord[];
+  /** null when includeTotal was false */
+  total: number | null;
+  /** true when the real number of matches is larger than `total` */
+  totalCapped: boolean;
+}
+
+export async function queryRecords(
+  databaseId: number,
+  opts: {
+    filter?: FilterGroup;
+    sorts?: SortRule[];
+    page?: number;
+    pageSize?: number;
+    /** false skips counting */
+    includeTotal?: boolean;
+    /** true returns only the count (no rows), so the grid can show rows first and the count when it is ready */
+    countOnly?: boolean;
+    /** Read the rows for this view: its own columns can be filtered and sorted on, and come back in `viewData`. */
+    viewId?: number | null;
+    /** Keep only the first N rows of `filter` in `sorts` order (a view's row limit). */
+    limit?: number | null;
+    /** Further sets of rows to stay inside. Default: the view's parent scope, if any. */
+    scopes?: RowScope[];
+  },
+): Promise<QueryResult> {
+  const view = opts.viewId ? await viewOf(databaseId, opts.viewId) : null;
+  const viewCols = view?.columns ?? [];
+  const cols = [...(await getColumns(databaseId)), ...viewCols];
+  const filter = compileFilter(opts.filter, cols);
+  const scopes = [...(opts.scopes ?? viewScopes(view))];
+  // A limit makes the rows "the first N matches": as a scope, counts and paging stay right on every path.
+  if (opts.limit != null) scopes.push({ filter: opts.filter ?? emptyFilter(), sorts: opts.sorts ?? [], limit: opts.limit, scope: scopes[0] ?? null });
+  const scoped = opts.limit != null ? scopes.slice(-1) : scopes;
+  const where = and(eq(records.databaseId, databaseId), filter, ...scoped.map((s) => compileScope(s, databaseId, cols)));
+  const pageSize = opts.pageSize ?? 50;
+  const offset = ((opts.page ?? 1) - 1) * pageSize;
+  const fields = { id: records.id, data: records.data, createdAt: records.createdAt };
+
+  if (opts.countOnly) {
+    return { records: [], ...(await cappedCount(where)) };
+  }
+
+  const via = indexedSortColumn(opts.sorts, cols);
+  const dir = via?.direction === "desc" ? desc : asc;
+  const rowsPromise = via
+    ? // Read the column's index in order and look rows up by id. Without a filter that stops after one page;
+      // with one, MySQL chooses the plan (a forced index walk would be slow for rare matches).
+      db()
+        .select(fields)
+        .from(recordIndex, filter ? undefined : { forceIndex: [via.col.type === "number" ? "idx_ri_num" : "idx_ri_str"] })
+        .innerJoin(records, eq(records.id, recordIndex.recordId))
+        .where(and(eq(recordIndex.columnId, via.col.id), where))
+        .orderBy(
+          dir(via.col.type === "number" ? recordIndex.num : recordIndex.str),
+          ...(opts.sorts!.length === 1 ? [dir(recordIndex.recordId)] : compileSort(opts.sorts!.slice(1), cols)),
+        )
+        .limit(pageSize)
+        .offset(offset)
+    : db()
+        .select(fields)
+        .from(records)
+        .where(where)
+        .orderBy(...compileSort(opts.sorts, cols))
+        .limit(pageSize)
+        .offset(offset);
+
+  const [rows, counted] = await Promise.all([
+    rowsPromise,
+    opts.includeTotal === false ? Promise.resolve({ total: null, totalCapped: false }) : cappedCount(where),
+  ]);
+  const out: DataRecord[] = rows.map((r) => ({ ...r, id: Number(r.id) }));
+  if (opts.viewId) await attachViewData(out, viewCols);
+  return { records: out, ...counted };
+}
+
+/** The view, checking that it belongs to the database. */
+async function viewOf(databaseId: number, viewId: number): Promise<View> {
+  const view = await getView(viewId);
+  if (view.databaseId !== databaseId) throw notFound("View not found");
+  return view;
+}
+
+/** Fills `viewData` (every view column, null when unset) for a page of rows. */
+async function attachViewData(rows: DataRecord[], viewCols: Column[]) {
+  for (const r of rows) r.viewData = Object.fromEntries(viewCols.map((c) => [c.key, null]));
+  if (!rows.length || !viewCols.length) return;
+  const byId = new Map(viewCols.map((c) => [c.id, c.key]));
+  const values = await db()
+    .select()
+    .from(viewCellValues)
+    .where(
+      and(
+        inArray(viewCellValues.columnId, [...byId.keys()]),
+        inArray(
+          viewCellValues.recordId,
+          rows.map((r) => r.id),
+        ),
+      ),
+    );
+  const byRecord = new Map(rows.map((r) => [r.id, r]));
+  for (const v of values) byRecord.get(Number(v.recordId))!.viewData![byId.get(v.columnId)!] = v.value;
+}
+
+/**
+ * Streams every record matching a filter in batches (used by export and actions). With a view, its own
+ * columns' values are folded into each record's `data`.
+ */
 export async function* iterateRecords(
   databaseId: number,
   filter: FilterGroup | undefined,
   sorts: SortRule[] | undefined,
-  batchSize = 500,
+  {
+    batchSize = 500,
+    viewId = null,
+    limit = null,
+    scopes,
+  }: { batchSize?: number; viewId?: number | null; limit?: number | null; scopes?: RowScope[] } = {},
 ): AsyncGenerator<DataRecord[]> {
   for (let page = 1; ; page++) {
-    const { records } = await queryRecords(databaseId, { filter, sorts, page, pageSize: batchSize });
-    if (records.length) yield records;
-    if (records.length < batchSize) return;
+    const { records: batch } = await queryRecords(databaseId, { filter, sorts, page, pageSize: batchSize, includeTotal: false, viewId, limit, scopes });
+    if (batch.length) yield batch.map(mergeViewData);
+    if (batch.length < batchSize) return;
   }
 }
 
 export async function createRecord(databaseId: number, input: Record<string, unknown>): Promise<DataRecord> {
-  const columns = await getColumns(databaseId);
-  if (!columns.length) throw notFound("Database not found");
-  const { data, errors } = validateRecord(columns, input);
+  const cols = await getColumns(databaseId);
+  if (!cols.length) throw notFound("Database not found");
+  const { data, errors } = validateRecord(cols, input);
   if (Object.keys(errors).length) throw badRequest("Some values are invalid", { fields: errors });
-  const res = await exec("INSERT INTO nf_records (database_id, data) VALUES (?, ?)", [databaseId, JSON.stringify(data)]);
+  const id = await db().transaction(async (tx) => {
+    const [{ id }] = await tx.insert(records).values({ databaseId, data }).$returningId();
+    await refreshIndexRows(tx, cols, sql`${records.id} = ${id}`);
+    return Number(id);
+  });
   await touch(databaseId);
-  return { id: res.insertId, data, createdAt: new Date().toISOString() };
+  return { id, data, createdAt: new Date().toISOString() };
 }
 
 export async function updateRecord(databaseId: number, recordId: number, input: Record<string, unknown>) {
-  const columns = await getColumns(databaseId);
-  const { data, errors } = validateRecord(columns, input, { partial: true });
+  const cols = await getColumns(databaseId);
+  const { data, errors } = validateRecord(cols, input, { partial: true });
   if (Object.keys(errors).length) throw badRequest("Some values are invalid", { fields: errors });
   const entries = Object.entries(data);
   if (!entries.length) return;
-  const res = await exec(
-    `UPDATE nf_records SET data = JSON_SET(data, ${entries.map(() => "?, CAST(? AS JSON)").join(", ")})
-     WHERE id = ? AND database_id = ?`,
-    [...entries.flatMap(([k, v]) => [`$."${k}"`, JSON.stringify(v)]), recordId, databaseId],
+  const pairs = sql.join(
+    entries.map(([k, v]) => sql`${jsonPath(k)}, CAST(${JSON.stringify(v)} AS JSON)`),
+    sql`, `,
   );
-  if (!res.affectedRows) throw notFound("Row not found");
+  await db().transaction(async (tx) => {
+    const [res] = await tx
+      .update(records)
+      .set({ data: sql`JSON_SET(${records.data}, ${pairs})` })
+      .where(and(eq(records.id, recordId), eq(records.databaseId, databaseId)));
+    if (!res.affectedRows) throw notFound("Row not found");
+    const changed = new Set(Object.keys(data));
+    await refreshIndexRows(tx, cols.filter((c) => changed.has(c.key)), sql`${records.id} = ${recordId}`);
+  });
 }
 
 export async function deleteRecords(databaseId: number, ids: number[]): Promise<number> {
   if (!ids.length) return 0;
-  const res = await exec(`DELETE FROM nf_records WHERE database_id = ? AND id IN (?)`, [databaseId, ids]);
+  const [res] = await db()
+    .delete(records)
+    .where(and(eq(records.databaseId, databaseId), inArray(records.id, ids)));
   return res.affectedRows;
 }
 
 export async function insertRecords(databaseId: number, rows: RecordData[]): Promise<number> {
-  await transaction(async (conn) => {
+  const cols = await getColumns(databaseId);
+  await db().transaction(async (tx) => {
     for (let i = 0; i < rows.length; i += 500) {
-      const chunk = rows.slice(i, i + 500);
-      await conn.query("INSERT INTO nf_records (database_id, data) VALUES ?", [
-        chunk.map((d) => [databaseId, JSON.stringify(d)]),
-      ]);
+      const ids = (await tx.insert(records).values(rows.slice(i, i + 500).map((data) => ({ databaseId, data }))).$returningId()).map(
+        (r) => Number(r.id),
+      );
+      // One multi-row INSERT gets consecutive ids; the database_id check keeps this exact regardless.
+      await refreshIndexRows(
+        tx,
+        cols,
+        sql`${records.databaseId} = ${databaseId} AND ${records.id} BETWEEN ${Math.min(...ids)} AND ${Math.max(...ids)}`,
+      );
     }
   });
   await touch(databaseId);
   return rows.length;
 }
 
-const touch = (databaseId: number) =>
-  exec("UPDATE nf_databases SET updated_at = CURRENT_TIMESTAMP WHERE id = ?", [databaseId]);
-
 // ---------- views ----------
 
+async function loadViewColumns(viewIds: number[], databaseId: number): Promise<Map<number, Column[]>> {
+  const out = new Map<number, Column[]>(viewIds.map((id) => [id, []]));
+  if (!viewIds.length) return out;
+  const rows = await db()
+    .select()
+    .from(viewColumnsT)
+    .where(inArray(viewColumnsT.viewId, viewIds))
+    .orderBy(asc(viewColumnsT.position), asc(viewColumnsT.id));
+  for (const r of rows) out.get(r.viewId)!.push(toViewColumn(r, databaseId));
+  return out;
+}
+
 export async function listViews(databaseId: number): Promise<View[]> {
-  const rows = await query("SELECT * FROM nf_views WHERE database_id = ? ORDER BY id", [databaseId]);
-  return rows.map(toView);
+  const rows = await db().select().from(viewsT).where(eq(viewsT.databaseId, databaseId)).orderBy(asc(viewsT.id));
+  const ids = rows.map((r) => r.id);
+  const [cols, forms] = await Promise.all([loadViewColumns(ids, databaseId), loadViewForms(ids)]);
+  return rows.map((r) => toView(r, cols.get(r.id), forms.get(r.id)));
 }
 
 export async function getView(viewId: number): Promise<View> {
-  const [row] = await query("SELECT * FROM nf_views WHERE id = ?", [viewId]);
+  const [row] = await db().select().from(viewsT).where(eq(viewsT.id, viewId));
   if (!row) throw notFound("View not found");
-  return toView(row);
+  const [cols, forms] = await Promise.all([loadViewColumns([row.id], row.databaseId), loadViewForms([row.id])]);
+  return toView(row, cols.get(row.id), forms.get(row.id));
 }
 
 /** Compiles once to reject filters that reference unknown columns before saving. */
-async function checkFilter(databaseId: number, filter?: FilterGroup, sorts?: SortRule[]) {
-  const columns = await getColumns(databaseId);
-  compileFilter(filter, columns);
-  compileSort(sorts, columns);
+async function checkFilter(databaseId: number, filter?: FilterGroup, sorts?: SortRule[], viewCols: Column[] = []) {
+  const cols = [...(await getColumns(databaseId)), ...viewCols];
+  compileFilter(filter, cols);
+  compileSort(sorts, cols);
 }
 
-export async function createView(databaseId: number, input: { name: string; filter: FilterGroup; sorts: SortRule[] }) {
+export interface NewView {
+  name: string;
+  filter: FilterGroup;
+  sorts: SortRule[];
+  /** Keep only the first N rows (null or absent: every row). */
+  rowLimit?: number | null;
+  /** Make the view as the next step of this one: it inherits its filter, and by default its columns. */
+  fromViewId?: number;
+  /** Copy the source view's own columns (default true). */
+  carryColumns?: boolean;
+  /** Also copy their values for every row, as a snapshot (default true). */
+  copyValues?: boolean;
+}
+
+/**
+ * Creates a view. With `fromViewId` it is the next step of that view: its filter is the source view's filter
+ * (locked) AND `filter` (this step's conditions), and it gets copies of the source view's own columns with the
+ * same keys (so conditions, sorts and placeholders on them keep working), optionally with their values.
+ * The copies are independent: later changes to either view don't reach the other.
+ */
+export async function createView(databaseId: number, input: NewView) {
   await getDatabase(databaseId);
-  await checkFilter(databaseId, input.filter, input.sorts);
-  const res = await exec("INSERT INTO nf_views (database_id, name, filter, sorts) VALUES (?, ?, ?, ?)", [
-    databaseId,
-    input.name,
-    JSON.stringify(input.filter),
-    JSON.stringify(input.sorts),
-  ]);
-  return getView(res.insertId);
+  const { fromViewId, carryColumns = true, copyValues = true, ...fields } = input;
+  if (fromViewId === undefined) {
+    await checkFilter(databaseId, fields.filter, fields.sorts);
+    const [{ id }] = await db().insert(viewsT).values({ databaseId, ...fields }).$returningId();
+    return getView(id);
+  }
+  const source = await getView(fromViewId);
+  if (source.databaseId !== databaseId) throw badRequest("That view belongs to another database");
+  const filter = combineFilters(source.filter, fields.filter);
+  const sourceKeys = source.columns.map((c) => c.key);
+  if (!carryColumns && JSON.stringify(stripColumnRefs(filter, fields.sorts, sourceKeys)) !== JSON.stringify({ filter, sorts: fields.sorts })) {
+    throw badRequest(`"${source.name}" filters or sorts on its own columns, so they have to be carried over`);
+  }
+  await checkFilter(databaseId, filter, fields.sorts, carryColumns ? source.columns : []);
+  const id = await db().transaction(async (tx) => {
+    const [{ id }] = await tx
+      .insert(viewsT)
+      .values({
+        databaseId,
+        name: fields.name,
+        filter,
+        sorts: fields.sorts,
+        rowLimit: fields.rowLimit ?? null,
+        parentViewId: source.id,
+        parentFilter: source.filter,
+        // A limited view's step stays inside its rows (its first N), not just inside its filter.
+        parentScope: scopeForStep(source),
+      })
+      .$returningId();
+    if (carryColumns && source.columns.length) {
+      // Set-based copies, so a column with values for every row of a big table is still one statement.
+      await tx.execute(sql`INSERT INTO nf_view_columns (view_id, name, \`key\`, type, options, position)
+        SELECT ${id}, name, \`key\`, type, options, position FROM nf_view_columns WHERE view_id = ${source.id}`);
+      if (copyValues) {
+        await tx.execute(sql`INSERT INTO nf_view_cell_values (column_id, record_id, value)
+          SELECT n.id, v.record_id, v.value
+          FROM nf_view_cell_values v
+          JOIN nf_view_columns o ON o.id = v.column_id
+          JOIN nf_view_columns n ON n.view_id = ${id} AND n.\`key\` = o.\`key\`
+          WHERE o.view_id = ${source.id}`);
+      }
+    }
+    return id;
+  });
+  return getView(id);
 }
 
 export async function updateView(
   viewId: number,
-  input: { name?: string; filter?: FilterGroup; sorts?: SortRule[] },
+  input: { name?: string; filter?: FilterGroup; sorts?: SortRule[]; rowLimit?: number | null },
 ): Promise<View> {
   const view = await getView(viewId);
-  await checkFilter(view.databaseId, input.filter, input.sorts);
-  const sets: string[] = [];
-  const params: unknown[] = [];
-  if (input.name !== undefined) {
-    sets.push("name = ?");
-    params.push(input.name);
+  // A step's inherited conditions are locked: a new filter must still start with them.
+  if (input.filter && view.parentFilter && !splitFilter(input.filter, view.parentFilter).inherited) {
+    throw badRequest("The conditions inherited from the earlier step can't be changed");
   }
-  if (input.filter !== undefined) {
-    sets.push("filter = ?");
-    params.push(JSON.stringify(input.filter));
-  }
-  if (input.sorts !== undefined) {
-    sets.push("sorts = ?");
-    params.push(JSON.stringify(input.sorts));
-  }
-  if (sets.length) await exec(`UPDATE nf_views SET ${sets.join(", ")} WHERE id = ?`, [...params, viewId]);
+  await checkFilter(view.databaseId, input.filter, input.sorts, view.columns);
+  const set: Partial<typeof viewsT.$inferInsert> = {};
+  if (input.name !== undefined) set.name = input.name;
+  if (input.filter !== undefined) set.filter = input.filter;
+  if (input.sorts !== undefined) set.sorts = input.sorts;
+  if (input.rowLimit !== undefined) set.rowLimit = input.rowLimit;
+  if (Object.keys(set).length) await db().update(viewsT).set(set).where(eq(viewsT.id, viewId));
   return getView(viewId);
 }
 
-export async function deleteView(viewId: number) {
-  const res = await exec("DELETE FROM nf_views WHERE id = ?", [viewId]);
-  if (!res.affectedRows) throw notFound("View not found");
+// ---------- view columns ----------
+
+export async function addViewColumn(viewId: number, col: ColumnInput): Promise<Column> {
+  const view = await getView(viewId);
+  if (col.required) throw badRequest("View columns can't be required");
+  if (view.columns.length >= MAX_VIEW_COLUMNS) throw badRequest(`A view can have at most ${MAX_VIEW_COLUMNS} columns of its own`);
+  const dbCols = await getColumns(view.databaseId);
+  const clash = [...dbCols, ...view.columns].find((c) => c.name.toLowerCase() === col.name.toLowerCase());
+  if (clash) throw badRequest(`A column named "${col.name}" already exists`);
+  // Unique against the database's keys too, so a key always means one column while the view is open.
+  const key = uniqueKey(col.name, new Set([...dbCols, ...view.columns].map((c) => c.key)));
+  const position = view.columns.reduce((m, c) => Math.max(m, c.position), -1) + 1;
+  const [{ id }] = await db()
+    .insert(viewColumnsT)
+    .values({ viewId, name: col.name, key, type: col.type, options: dedupe(col.options), position })
+    .$returningId();
+  return (await getView(viewId)).columns.find((c) => c.id === id)!;
 }
 
-export type { CellValue };
+export async function updateViewColumn(
+  viewId: number,
+  columnId: number,
+  input: { name?: string; required?: boolean; options?: string[]; position?: number },
+): Promise<Column> {
+  const view = await getView(viewId);
+  const col = view.columns.find((c) => c.id === columnId);
+  if (!col) throw notFound("Column not found");
+  if (input.required) throw badRequest("View columns can't be required");
+  if (input.name && input.name.toLowerCase() !== col.name.toLowerCase()) {
+    const others = [...(await getColumns(view.databaseId)), ...view.columns.filter((c) => c.id !== columnId)];
+    if (others.some((c) => c.name.toLowerCase() === input.name!.toLowerCase())) {
+      throw badRequest(`A column named "${input.name}" already exists`);
+    }
+  }
+  if (input.options && col.type === "select" && dedupe(input.options).length === 0) {
+    throw badRequest("Select columns need at least one option");
+  }
+  const set: Partial<typeof viewColumnsT.$inferInsert> = {};
+  if (input.name !== undefined) set.name = input.name;
+  if (input.options !== undefined) set.options = dedupe(input.options);
+  if (input.position !== undefined) set.position = input.position;
+  if (Object.keys(set).length) await db().update(viewColumnsT).set(set).where(eq(viewColumnsT.id, columnId));
+  return (await getView(viewId)).columns.find((c) => c.id === columnId)!;
+}
+
+/** Deletes a view column, its values (cascade) and the view's filter conditions and sorts on it. */
+export async function deleteViewColumn(viewId: number, columnId: number) {
+  const view = await getView(viewId);
+  const col = view.columns.find((c) => c.id === columnId);
+  if (!col) throw notFound("Column not found");
+  await db().transaction(async (tx) => {
+    await tx.delete(viewColumnsT).where(eq(viewColumnsT.id, columnId));
+    await tx.update(viewsT).set(stripColumnRefs(view.filter, view.sorts, [col.key])).where(eq(viewsT.id, viewId));
+  });
+}
+
+/**
+ * Sets values of the view's own columns. Every cell is validated first (by its column's type) and nothing is
+ * saved if any is invalid. An empty value clears the cell.
+ */
+export async function setViewCells(viewId: number, cells: CellInput[]): Promise<number> {
+  const view = await getView(viewId);
+  const byKey = new Map(view.columns.map((c) => [c.key, c]));
+  const errors: Record<string, string> = {};
+  const parsed: { columnId: number; recordId: number; value: CellValue }[] = [];
+  for (const [i, cell] of cells.entries()) {
+    const col = byKey.get(cell.columnKey);
+    if (!col) {
+      errors[`${i}.${cell.columnKey}`] = `"${cell.columnKey}" is not a column of this view`;
+      continue;
+    }
+    const r = parseValue(col, cell.value);
+    if (!r.ok) errors[`${i}.${cell.columnKey}`] = `${col.name} ${r.error}`;
+    else parsed.push({ columnId: col.id, recordId: cell.recordId, value: r.value });
+  }
+  if (Object.keys(errors).length) throw badRequest("Some values are invalid", { fields: errors });
+
+  const ids = [...new Set(parsed.map((p) => p.recordId))];
+  const found = await db()
+    .select({ id: records.id })
+    .from(records)
+    .where(and(eq(records.databaseId, view.databaseId), inArray(records.id, ids)));
+  if (found.length !== ids.length) throw notFound("Row not found");
+
+  await db().transaction(async (tx) => {
+    for (const p of parsed) {
+      const where = and(eq(viewCellValues.columnId, p.columnId), eq(viewCellValues.recordId, p.recordId));
+      if (p.value === null || p.value === "") await tx.delete(viewCellValues).where(where);
+      else
+        await tx
+          .insert(viewCellValues)
+          .values(p)
+          .onDuplicateKeyUpdate({ set: { value: sql`VALUES(${sql.identifier("value")})` } });
+    }
+  });
+  return parsed.length;
+}

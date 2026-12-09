@@ -2,17 +2,20 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ColumnRow, draftToInput, newDraftColumn, type DraftColumn } from "@/components/ColumnBuilder";
-import { Button, ErrorText, Input, Label, Textarea } from "@/components/ui";
+import { IconPlus } from "@/components/icons";
+import { Button, Card, ErrorText, Input, Label, PageHeader, Textarea } from "@/components/ui";
+import { useI18n } from "@/i18n/client";
 import { api } from "@/lib/client";
 
 export default function NewDatabasePage() {
   const router = useRouter();
+  const { t } = useI18n();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [columns, setColumns] = useState<DraftColumn[]>([
-    { name: "Name", type: "text", required: true, options: "" },
-    { name: "Email", type: "email", required: false, options: "" },
-    { name: "Phone", type: "phone", required: false, options: "" },
+    { name: t("newDatabase.defaultName"), type: "text", required: true, options: "" },
+    { name: t("newDatabase.defaultEmail"), type: "email", required: false, options: "" },
+    { name: t("newDatabase.defaultPhone"), type: "phone", required: false, options: "" },
   ]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -44,23 +47,23 @@ export default function NewDatabasePage() {
   }
 
   return (
-    <form onSubmit={submit} className="mx-auto max-w-3xl space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight">New database</h1>
-      <div className="space-y-4 rounded-xl border border-neutral-200 bg-white p-5">
+    <form onSubmit={submit} className="mx-auto max-w-3xl space-y-5">
+      <PageHeader title={t("newDatabase.title")} />
+      <Card className="space-y-4 p-6">
         <label className="block">
-          <Label>Name</Label>
-          <Input className="w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder="Customers" autoFocus />
+          <Label>{t("newDatabase.name")}</Label>
+          <Input className="w-full" value={name} onChange={(e) => setName(e.target.value)} placeholder={t("newDatabase.namePlaceholder")} autoFocus />
         </label>
         <label className="block">
-          <Label hint="(optional)">Description</Label>
+          <Label hint={t("common.optional")}>{t("newDatabase.description")}</Label>
           <Textarea className="w-full" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
-      </div>
-      <div className="space-y-3 rounded-xl border border-neutral-200 bg-white p-5">
-        <div>
-          <h2 className="font-semibold">Columns</h2>
-          <p className="text-sm text-neutral-500">
-            CSV files imported into this database must use these column names as headers. Types are checked on import.
+      </Card>
+      <Card className="space-y-3 p-6">
+        <div className="mb-1">
+          <h2 className="text-lg font-bold tracking-tight">{t("newDatabase.columns")}</h2>
+          <p className="text-sm text-ink-muted">
+            {t("newDatabase.columnsHelp")}
           </p>
         </div>
         {columns.map((c, i) => (
@@ -73,14 +76,15 @@ export default function NewDatabasePage() {
           />
         ))}
         <Button variant="ghost" onClick={() => setColumns((cs) => [...cs, newDraftColumn()])}>
-          + Add column
+          <IconPlus size={15} />
+          {t("newDatabase.addColumn")}
         </Button>
-      </div>
+      </Card>
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
-        <Button onClick={() => router.push("/")}>Cancel</Button>
+        <Button onClick={() => router.push("/")}>{t("common.cancel")}</Button>
         <Button type="submit" variant="primary" disabled={saving || !name.trim()}>
-          {saving ? "Creating…" : "Create database"}
+          {saving ? t("newDatabase.creating") : t("newDatabase.create")}
         </Button>
       </div>
     </form>

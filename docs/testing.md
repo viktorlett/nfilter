@@ -19,7 +19,7 @@ npm run typecheck && npm run lint
 ```
 
 API tests use `TEST_DATABASE_URL` (default `mysql://nfilter:nfilter@localhost:3306/nfilter_test?allowPublicKeyRetrieval=true`).
-The name must end in `_test`; the global setup drops and recreates every `nf_` table there. One-time setup:
+The name must end in `_test`; the global setup drops every table there and rebuilds it from the Drizzle migrations in `drizzle/`. One-time setup:
 
 ```sql
 CREATE DATABASE nfilter_test; GRANT ALL ON nfilter_test.* TO 'nfilter'@'localhost';
@@ -31,8 +31,10 @@ CREATE DATABASE nfilter_test; GRANT ALL ON nfilter_test.* TO 'nfilter'@'localhos
 tests/unit/*.test.ts      pure functions (values, filters, csv, template, providers)
 tests/api/*.test.ts       route handlers against real MySQL, one file per resource
 tests/helpers/http.ts     call(handler, {...}), csvForm(), cond()/and()/or() filter builders
+tests/helpers/auth.ts     createUser(), sessionFor(), testUser() (the signed-in user every test runs as)
 tests/helpers/db.ts       resetDb() (runs before every API test), seedCustomers(), CUSTOMERS fixture
-tests/setup/              global schema setup, next/server mock, server-only stub
+tests/setup/              global setup (runs drizzle/ migrations), next/server mock, server-only stub
+tests/api/schema.test.ts  fails if src/db/schema.ts and the migrations disagree
 ```
 
 ## Unit test pattern
@@ -54,6 +56,11 @@ it("parses a percentage", () => {
 
 Import the route module and call its exported method with `call()`. Pass route params as `params`,
 query strings in `url`, JSON bodies in `json`, uploads in `body: csvForm(text)`.
+
+Every test starts signed in as `tester@example.com`, who owns a workspace (`testUser()`); `seedCustomers()`
+puts its database there. Pass `cookie: null` to call signed out, or `cookie: (await createUser("b@x.com")).cookie`
+to call as someone in another workspace. A new data route must be added to the table in
+`tests/api/tenancy.test.ts`, which checks it answers 401 signed out and 404 to other workspaces.
 The database is empty at the start of every test; build what you need with `seedCustomers()` or the API itself.
 
 ```ts
@@ -76,6 +83,11 @@ For every endpoint cover: the success response (status + body shape), each valid
 missing resources (404), and the side effect read back through another endpoint (e.g. after DELETE, GET returns 404).
 For filters, compare against the same predicate run in JavaScript over `CUSTOMERS` (see `records.test.ts`).
 To test messaging without sending, `vi.spyOn(mockProvider, "send")`; switch providers with `vi.stubEnv("EMAIL_PROVIDER", ...)`.
+
+## Schema changes
+
+Edit `src/db/schema.ts`, run `npm run db:generate -- --name <change>`, and commit the new file in `drizzle/`.
+Add API tests for any behaviour that uses the new table or column.
 
 ## Before finishing
 

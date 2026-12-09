@@ -39,7 +39,7 @@ describe("saved views", () => {
     expect(updated.data).toMatchObject({ name: "B", sorts: [{ columnKey: "plan", direction: "desc" }] });
     expect(updated.data.filter.children).toHaveLength(1);
 
-    expect((await call(view.DELETE, { method: "DELETE", params: { viewId } })).status).toBe(204);
+    expect((await call(view.DELETE, { method: "DELETE", params: { viewId } })).status).toBe(200);
     expect((await call(view.GET, { params: { viewId } })).status).toBe(404);
   });
 });

@@ -1,15 +1,21 @@
-import { exec } from "@/lib/db";
-import { createDatabase, insertRecords } from "@/lib/repo";
+import { getTableName, sql } from "drizzle-orm";
+import { ALL_TABLES } from "@/db/schema";
+import { db } from "@/lib/db";
+import { enableIndex, isIndexable } from "@/lib/indexing";
+import { createDatabase, getColumns, insertRecords } from "@/lib/repo";
+import { testUser } from "./auth";
+import { runPendingJobs } from "@/lib/worker";
 import type { ColumnInput } from "@/lib/schemas";
 import type { RecordData } from "@/lib/types";
 
-const TABLES = ["nf_action_messages", "nf_action_runs", "nf_views", "nf_records", "nf_columns", "nf_databases"];
-
 /** Empties every table. Runs before each API test. */
 export async function resetDb() {
-  await exec("SET FOREIGN_KEY_CHECKS = 0");
-  for (const t of TABLES) await exec(`TRUNCATE TABLE ${t}`);
-  await exec("SET FOREIGN_KEY_CHECKS = 1");
+  // One connection for all statements: FOREIGN_KEY_CHECKS is per session.
+  await db().transaction(async (tx) => {
+    await tx.execute(sql`SET FOREIGN_KEY_CHECKS = 0`);
+    for (const t of ALL_TABLES) await tx.execute(sql.raw(`TRUNCATE TABLE \`${getTableName(t)}\``));
+    await tx.execute(sql`SET FOREIGN_KEY_CHECKS = 1`);
+  });
 }
 
 export const CUSTOMER_COLUMNS: ColumnInput[] = [
@@ -31,9 +37,40 @@ export const CUSTOMERS: RecordData[] = [
   { full_name: "Giang 100%_off", email: "an@example.com", phone: "+84903333333", city: "Hanoi", plan: "Enterprise", lifetime_value: 450, signed_up: "2026-02-28", subscribed: true },
 ];
 
-/** Creates the "Customers" database with the five rows above. Returns its id. */
-export async function seedCustomers(): Promise<number> {
-  const id = await createDatabase({ name: "Customers", description: "test", columns: CUSTOMER_COLUMNS });
+/**
+ * Creates the "Customers" database with the five rows above. Returns its id.
+ * `indexed: false` leaves every column unindexed (queries read the JSON); `true` waits until all are indexed.
+ * The default is what the app does: index while the database is still empty, so columns are ready right away.
+ */
+export async function seedCustomers(opts: { indexed?: boolean; workspaceId?: number } = {}): Promise<number> {
+  const id = await createDatabase(opts.workspaceId ?? testUser().workspaceId, {
+    name: "Customers",
+    description: "test",
+    columns: CUSTOMER_COLUMNS,
+  });
+  if (opts.indexed === false) await setAllIndexes(id, false);
   await insertRecords(id, CUSTOMERS);
+  if (opts.indexed === true) await buildAllIndexes(id);
   return id;
+}
+
+/** Turns every index off, for tests of the plain JSON query path. */
+export async function setAllIndexes(databaseId: number, on: boolean) {
+  const { disableIndex } = await import("@/lib/indexing");
+  for (const c of await getColumns(databaseId)) {
+    if (on) await enableIndex(c.id).catch(() => {});
+    else await disableIndex(c.id);
+  }
+}
+
+/** Makes sure every indexable column of the database is indexed and the background build has finished. */
+export async function buildAllIndexes(databaseId: number) {
+  for (const c of await getColumns(databaseId)) if (isIndexable(c.type)) await enableIndex(c.id);
+  await runPendingJobs();
+  const cols = await getColumns(databaseId);
+  for (const c of cols) if (isIndexable(c.type)) expectReady(c.indexStatus, c.key);
+}
+
+function expectReady(status: string, key: string) {
+  if (status !== "ready") throw new Error(`Index for ${key} is ${status}, expected ready`);
 }

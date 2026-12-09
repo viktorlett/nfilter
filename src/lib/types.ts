@@ -3,15 +3,8 @@
 export const COLUMN_TYPES = ["text", "number", "email", "phone", "date", "boolean", "select"] as const;
 export type ColumnType = (typeof COLUMN_TYPES)[number];
 
-export const COLUMN_TYPE_LABELS: Record<ColumnType, string> = {
-  text: "Text",
-  number: "Number",
-  email: "Email",
-  phone: "Phone",
-  date: "Date",
-  boolean: "Checkbox",
-  select: "Select",
-};
+export const INDEX_STATUSES = ["none", "building", "ready", "failed"] as const;
+export type IndexStatus = (typeof INDEX_STATUSES)[number];
 
 export interface Column {
   id: number;
@@ -22,6 +15,10 @@ export interface Column {
   required: boolean;
   options: string[];
   position: number;
+  indexStatus: IndexStatus;
+  indexError: string | null;
+  /** Set on view columns: columns that exist only in this saved view. Their values are stored per view. */
+  viewId?: number;
 }
 
 export type CellValue = string | number | boolean | null;
@@ -31,6 +28,8 @@ export interface DataRecord {
   id: number;
   data: RecordData;
   createdAt: string;
+  /** Values of the view's own columns, when the rows were read for a view. */
+  viewData?: RecordData;
 }
 
 export interface DatabaseSummary {
@@ -92,27 +91,54 @@ export interface SortRule {
   direction: "asc" | "desc";
 }
 
+/** Most rows a view can be limited to. */
+export const MAX_ROW_LIMIT = 1_000_000;
+
+/** A view's rows: those matching `filter`, in `sorts` order, the first `limit`, and inside `scope` if set. */
+export interface RowScope {
+  filter: FilterGroup;
+  sorts: SortRule[];
+  limit: number | null;
+  scope?: RowScope | null;
+}
+
 export interface View {
   id: number;
   databaseId: number;
   name: string;
   filter: FilterGroup;
   sorts: SortRule[];
+  /** The view this one was made from as its next step, or null (also once that view is deleted). */
+  parentViewId: number | null;
+  /** For a step view: the locked, inherited first half of `filter` (src/lib/view-chain.ts). */
+  parentFilter: FilterGroup | null;
+  /** Only the first N rows of the filter, in sort order; null for every row. */
+  rowLimit: number | null;
+  /** For a step of a limited view: the rows of that view, which this one stays inside. */
+  parentScope: RowScope | null;
+  /** Columns that exist only in this view. */
+  columns: Column[];
+  /** Forms linked to this view. */
+  forms: ViewForm[];
 }
+
+/** Most columns one view can add. */
+export const MAX_VIEW_COLUMNS = 20;
 
 export const emptyFilter = (): FilterGroup => ({ type: "group", conjunction: "and", children: [] });
 
-type OperatorSpec = { op: Operator; label: string; input: "none" | "single" | "multi" };
+/** An operator and the kind of value it takes. Its UI name is in the i18n catalogs (operators.*). */
+type OperatorSpec = { op: Operator; input: "none" | "single" | "multi" };
 
 const TEXT_OPS: OperatorSpec[] = [
-  { op: "contains", label: "contains", input: "single" },
-  { op: "not_contains", label: "does not contain", input: "single" },
-  { op: "equals", label: "is", input: "single" },
-  { op: "not_equals", label: "is not", input: "single" },
-  { op: "starts_with", label: "starts with", input: "single" },
-  { op: "ends_with", label: "ends with", input: "single" },
-  { op: "is_empty", label: "is empty", input: "none" },
-  { op: "is_not_empty", label: "is not empty", input: "none" },
+  { op: "contains", input: "single" },
+  { op: "not_contains", input: "single" },
+  { op: "equals", input: "single" },
+  { op: "not_equals", input: "single" },
+  { op: "starts_with", input: "single" },
+  { op: "ends_with", input: "single" },
+  { op: "is_empty", input: "none" },
+  { op: "is_not_empty", input: "none" },
 ];
 
 export const OPERATORS_BY_TYPE: Record<ColumnType, OperatorSpec[]> = {
@@ -120,35 +146,35 @@ export const OPERATORS_BY_TYPE: Record<ColumnType, OperatorSpec[]> = {
   email: TEXT_OPS,
   phone: TEXT_OPS,
   number: [
-    { op: "equals", label: "=", input: "single" },
-    { op: "not_equals", label: "≠", input: "single" },
-    { op: "gt", label: ">", input: "single" },
-    { op: "gte", label: "≥", input: "single" },
-    { op: "lt", label: "<", input: "single" },
-    { op: "lte", label: "≤", input: "single" },
-    { op: "is_empty", label: "is empty", input: "none" },
-    { op: "is_not_empty", label: "is not empty", input: "none" },
+    { op: "equals", input: "single" },
+    { op: "not_equals", input: "single" },
+    { op: "gt", input: "single" },
+    { op: "gte", input: "single" },
+    { op: "lt", input: "single" },
+    { op: "lte", input: "single" },
+    { op: "is_empty", input: "none" },
+    { op: "is_not_empty", input: "none" },
   ],
   date: [
-    { op: "equals", label: "is", input: "single" },
-    { op: "before", label: "is before", input: "single" },
-    { op: "after", label: "is after", input: "single" },
-    { op: "on_or_before", label: "is on or before", input: "single" },
-    { op: "on_or_after", label: "is on or after", input: "single" },
-    { op: "is_empty", label: "is empty", input: "none" },
-    { op: "is_not_empty", label: "is not empty", input: "none" },
+    { op: "equals", input: "single" },
+    { op: "before", input: "single" },
+    { op: "after", input: "single" },
+    { op: "on_or_before", input: "single" },
+    { op: "on_or_after", input: "single" },
+    { op: "is_empty", input: "none" },
+    { op: "is_not_empty", input: "none" },
   ],
   boolean: [
-    { op: "is_true", label: "is checked", input: "none" },
-    { op: "is_false", label: "is unchecked", input: "none" },
+    { op: "is_true", input: "none" },
+    { op: "is_false", input: "none" },
   ],
   select: [
-    { op: "equals", label: "is", input: "single" },
-    { op: "not_equals", label: "is not", input: "single" },
-    { op: "is_any_of", label: "is any of", input: "multi" },
-    { op: "is_none_of", label: "is none of", input: "multi" },
-    { op: "is_empty", label: "is empty", input: "none" },
-    { op: "is_not_empty", label: "is not empty", input: "none" },
+    { op: "equals", input: "single" },
+    { op: "not_equals", input: "single" },
+    { op: "is_any_of", input: "multi" },
+    { op: "is_none_of", input: "multi" },
+    { op: "is_empty", input: "none" },
+    { op: "is_not_empty", input: "none" },
   ],
 };
 
@@ -156,14 +182,48 @@ export function operatorSpec(type: ColumnType, op: Operator): OperatorSpec | und
   return OPERATORS_BY_TYPE[type].find((o) => o.op === op);
 }
 
+export const FORM_PROVIDERS = ["google", "microsoft", "other"] as const;
+export type FormProvider = (typeof FORM_PROVIDERS)[number];
+
+/** A Google / Microsoft / other form linked to a view. Its answers fill the view's own columns. */
+export interface ViewForm {
+  id: number;
+  viewId: number;
+  name: string;
+  /** Used in {{form_link:key}}; the view's first form is also {{form_link}}. */
+  key: string;
+  provider: FormProvider;
+  formUrl: string;
+  /** Column (database or view) whose value identifies the row in a response, usually an email. */
+  identifierKey: string;
+  /** Google Forms pre-fill: entry id (e.g. "1234567") -> column key. */
+  prefill: Record<string, string>;
+  createdAt: string;
+}
+
+/** Most forms one view can have: one form per view, which the view's templates link to. */
+export const MAX_VIEW_FORMS = 1;
+
+/** A saved message (email, SMS or WhatsApp): for the whole workspace, or only for one view. */
+export interface MessageTemplate {
+  id: number;
+  viewId: number | null;
+  /** The view form {{form_link}} points to (view templates only). */
+  formId: number | null;
+  formName: string | null;
+  name: string;
+  channel: Channel;
+  subject: string | null;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+  /** For view templates: where the view is. */
+  viewName: string | null;
+  databaseId: number | null;
+}
+
 export const CHANNELS = ["email", "sms", "whatsapp"] as const;
 export type Channel = (typeof CHANNELS)[number];
-
-export const CHANNEL_LABELS: Record<Channel, string> = {
-  email: "Email",
-  sms: "SMS",
-  whatsapp: "WhatsApp",
-};
 
 /** Which column types can hold a recipient for each channel. */
 export const RECIPIENT_TYPES: Record<Channel, ColumnType[]> = {
@@ -178,17 +238,28 @@ export interface ActionConfig {
   subject?: string;
   body: string;
   dedupe: boolean;
+  /** The view's forms when the run started, so {{form_link}} doesn't change during or after a send. */
+  forms?: Pick<ViewForm, "key" | "provider" | "formUrl" | "prefill">[];
 }
+
+export const RUN_STATUSES = ["draft", "queued", "running", "completed", "failed"] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export interface ActionRun {
   id: number;
+  /** The name the user gave the action. */
+  name: string;
+  /** The template it started from, while that template exists. */
+  templateId: number | null;
+  templateName: string | null;
   viewId: number | null;
   viewName: string | null;
   databaseId: number;
   databaseName: string;
   channel: Channel;
   provider: string;
-  status: "running" | "completed" | "failed";
+  /** "draft": saved, not sent yet. */
+  status: RunStatus;
   config: ActionConfig;
   total: number;
   sent: number;

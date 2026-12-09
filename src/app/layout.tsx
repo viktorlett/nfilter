@@ -1,36 +1,37 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import Link from "next/link";
+import { Geist_Mono, Plus_Jakarta_Sans } from "next/font/google";
+import { Suspense } from "react";
+import { AppShell } from "@/components/AppShell";
 import { Toaster } from "@/components/Toaster";
+import { I18nProvider } from "@/i18n/client";
+import { getLocale } from "@/i18n/server";
 import "./globals.css";
 
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
+// Plus Jakarta Sans has a Vietnamese subset, so accented text renders in the same face.
+const jakarta = Plus_Jakarta_Sans({ variable: "--font-jakarta", subsets: ["latin", "latin-ext", "vietnamese"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "nfilter",
+  title: { default: "nFilter", template: "%s · nFilter" },
   description: "Databases, filters and saved views that drive email, SMS, WhatsApp and export actions.",
 };
 
+async function LocaleRoot({ children }: { children: React.ReactNode }) {
+  return <I18nProvider locale={await getLocale()}>{children}</I18nProvider>;
+}
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col font-sans">
-        <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/90 backdrop-blur">
-          <nav className="mx-auto flex h-12 max-w-[1400px] items-center gap-6 px-6 text-sm">
-            <Link href="/" className="font-semibold tracking-tight text-neutral-900">
-              nfilter
-            </Link>
-            <Link href="/" className="text-neutral-600 hover:text-neutral-900">
-              Databases
-            </Link>
-            <Link href="/outbox" className="text-neutral-600 hover:text-neutral-900">
-              Outbox
-            </Link>
-          </nav>
-        </header>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-6 py-6">{children}</main>
-        <Toaster />
+    <html lang="en" className={`${jakarta.variable} ${geistMono.variable} h-full antialiased`}>
+      <body className="min-h-full font-sans">
+        {/* The language comes from a cookie, which is request data: it is read inside this boundary so the
+            rest of the page can still be prerendered (cacheComponents). */}
+        <Suspense fallback={null}>
+          <LocaleRoot>
+            <AppShell>{children}</AppShell>
+            <Toaster />
+          </LocaleRoot>
+        </Suspense>
       </body>
     </html>
   );

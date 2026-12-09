@@ -4,6 +4,9 @@ import type { CellValue, Column } from "./types";
 
 export type ParseResult = { ok: true; value: CellValue } | { ok: false; error: string };
 
+/** Keeps numbers inside the index's DECIMAL(30,10). */
+export const MAX_NUMBER = 1e15;
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^\+?\d{6,15}$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -28,9 +31,12 @@ export function parseValue(column: Pick<Column, "type" | "required" | "options">
     case "text":
       return { ok: true, value: s };
     case "number": {
-      if (typeof raw === "number" && Number.isFinite(raw)) return { ok: true, value: raw };
-      if (!NUMBER_RE.test(s)) return { ok: false, error: `"${s}" is not a number` };
-      return { ok: true, value: Number(s) };
+      let n: number;
+      if (typeof raw === "number" && Number.isFinite(raw)) n = raw;
+      else if (NUMBER_RE.test(s)) n = Number(s);
+      else return { ok: false, error: `"${s}" is not a number` };
+      if (Math.abs(n) >= MAX_NUMBER) return { ok: false, error: `"${s}" is too large (limit is ±${MAX_NUMBER.toExponential(0)})` };
+      return { ok: true, value: n };
     }
     case "email":
       if (!EMAIL_RE.test(s)) return { ok: false, error: `"${s}" is not a valid email` };

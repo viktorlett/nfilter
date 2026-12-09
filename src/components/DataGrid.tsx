@@ -1,8 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Badge, cx } from "./ui";
+import { IconPlus } from "./icons";
+import { Chip, StatusDot, cx } from "./ui";
+import { COLUMN_TYPE_TONE, toneFor } from "@/lib/appearance";
 import type { CellValue, Column, DataRecord } from "@/lib/types";
-import { COLUMN_TYPE_LABELS } from "@/lib/types";
+import { useI18n } from "@/i18n/client";
 import { formatValue } from "@/lib/values";
 
 export function DataGrid({
@@ -12,6 +14,8 @@ export function DataGrid({
   onSelect,
   onSave,
   loading,
+  onAddColumn,
+  onEditColumn,
 }: {
   columns: Column[];
   records: DataRecord[];
@@ -19,51 +23,85 @@ export function DataGrid({
   onSelect: (ids: Set<number>) => void;
   onSave: (recordId: number, key: string, value: CellValue | string) => Promise<boolean>;
   loading?: boolean;
+  /** Shown while a view is open: adds a column that exists only in that view. */
+  onAddColumn?: () => void;
+  /** Opens a view column's settings from its header. */
+  onEditColumn?: (column: Column) => void;
 }) {
+  const { t } = useI18n();
   const [editing, setEditing] = useState<{ id: number; key: string } | null>(null);
   const allSelected = records.length > 0 && records.every((r) => selected.has(r.id));
 
   return (
-    <div className={cx("overflow-auto rounded-lg border border-neutral-200 bg-white", loading && "opacity-60")}>
-      <table className="w-full border-collapse text-sm">
-        <thead className="sticky top-0 z-10 bg-neutral-50">
+    <div className={cx("max-h-[70vh] overflow-auto rounded-card bg-surface shadow-card transition-opacity", loading && "opacity-60")}>
+      <table className="w-full border-separate border-spacing-0 text-sm">
+        <thead className="sticky top-0 z-10 bg-surface">
           <tr>
-            <th className="w-9 border-b border-neutral-200 px-2">
+            <th className="w-10 border-b border-line py-2.5 pl-4 pr-1">
               <input
                 type="checkbox"
-                aria-label="Select all rows on this page"
+                aria-label={t("grid.selectAll")}
                 checked={allSelected}
                 onChange={() => onSelect(allSelected ? new Set() : new Set(records.map((r) => r.id)))}
               />
             </th>
             {columns.map((c) => (
-              <th
-                key={c.key}
-                className="whitespace-nowrap border-b border-l border-neutral-200 px-3 py-2 text-left font-medium text-neutral-600"
-              >
-                {c.name}
-                {c.required && <span className="text-red-500">*</span>}
-                <span className="ml-1.5 text-[10px] font-normal uppercase tracking-wide text-neutral-400">
-                  {COLUMN_TYPE_LABELS[c.type]}
-                </span>
+              <th key={c.key} className="border-b border-line px-1.5 py-2.5 text-left font-semibold text-ink">
+                {c.viewId !== undefined ? (
+                  <button
+                    type="button"
+                    onClick={() => onEditColumn?.(c)}
+                    aria-label={t("viewColumns.edit", { name: c.name })}
+                    title={`${t(`columnTypes.${c.type}`)} · ${t("viewColumns.badgeHint")}`}
+                    className="flex w-full items-center gap-2 whitespace-nowrap rounded-xl bg-accent-soft/60 px-3 py-1.5 text-left border border-dashed border-accent/40 transition hover:bg-accent-soft"
+                  >
+                    <StatusDot tone={COLUMN_TYPE_TONE[c.type]} />
+                    <span>{c.name}</span>
+                    <span className="rounded-full bg-surface px-1.5 py-px text-[10px] font-bold uppercase tracking-wide text-accent-strong">
+                      {t("viewColumns.badge")}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    className="flex items-center gap-2 whitespace-nowrap rounded-xl bg-surface-muted px-3 py-1.5"
+                    title={t(`columnTypes.${c.type}`)}
+                  >
+                    <StatusDot tone={COLUMN_TYPE_TONE[c.type]} />
+                    <span>{c.name}</span>
+                    {c.required && <span className="text-accent">*</span>}
+                    <span className="sr-only">({t(`columnTypes.${c.type}`)})</span>
+                  </div>
+                )}
               </th>
             ))}
+            {onAddColumn && (
+              <th className="w-px border-b border-line px-1.5 py-2.5 pr-4 text-left">
+                <button
+                  type="button"
+                  onClick={onAddColumn}
+                  className="flex items-center gap-1 whitespace-nowrap rounded-xl border border-dashed border-accent/40 px-3 py-1.5 text-xs font-semibold text-accent-strong transition hover:bg-accent-soft/60"
+                >
+                  <IconPlus size={14} />
+                  {t("viewColumns.add")}
+                </button>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {records.length === 0 && (
             <tr>
-              <td colSpan={columns.length + 1} className="px-3 py-10 text-center text-neutral-400">
-                No rows match.
+              <td colSpan={columns.length + (onAddColumn ? 2 : 1)} className="px-3 py-16 text-center text-ink-faint">
+                {t("grid.noRows")}
               </td>
             </tr>
           )}
           {records.map((r) => (
-            <tr key={r.id} className={cx("group", selected.has(r.id) ? "bg-blue-50/60" : "hover:bg-neutral-50")}>
-              <td className="border-b border-neutral-100 px-2 text-center">
+            <tr key={r.id} className={cx("group", selected.has(r.id) ? "bg-accent-soft/50" : "hover:bg-surface-muted/70")}>
+              <td className="border-b border-line/70 py-1 pl-4 pr-1 text-center">
                 <input
                   type="checkbox"
-                  aria-label={`Select row ${r.id}`}
+                  aria-label={t("grid.selectRow", { id: String(r.id) })}
                   checked={selected.has(r.id)}
                   onChange={() => {
                     const next = new Set(selected);
@@ -78,11 +116,11 @@ export function DataGrid({
                 return (
                   <td
                     key={c.key}
-                    className="max-w-xs border-b border-l border-neutral-100 px-0 py-0"
+                    className="max-w-xs border-b border-line/70 px-1.5 py-0.5"
                     onClick={() => c.type !== "boolean" && !isEditing && setEditing({ id: r.id, key: c.key })}
                   >
                     {c.type === "boolean" ? (
-                      <div className="px-3 py-1.5">
+                      <div className="px-3 py-2">
                         <input
                           type="checkbox"
                           checked={r.data[c.key] === true}
@@ -102,13 +140,14 @@ export function DataGrid({
                         }}
                       />
                     ) : (
-                      <div className="min-h-8 cursor-text truncate px-3 py-1.5">
+                      <div className="min-h-9 cursor-text truncate rounded-lg px-3 py-2 group-hover:bg-transparent">
                         <CellDisplay column={c} value={r.data[c.key]} />
                       </div>
                     )}
                   </td>
                 );
               })}
+              {onAddColumn && <td className="border-b border-line/70" />}
             </tr>
           ))}
         </tbody>
@@ -118,16 +157,17 @@ export function DataGrid({
 }
 
 function CellDisplay({ column, value }: { column: Column; value: CellValue | undefined }) {
-  if (value === null || value === undefined || value === "") return <span className="text-neutral-300"> </span>;
-  if (column.type === "select") return <Badge tone="blue">{String(value)}</Badge>;
-  if (column.type === "number") return <span className="tabular-nums">{Number(value).toLocaleString()}</span>;
+  const { n } = useI18n();
+  if (value === null || value === undefined || value === "") return <span className="text-ink-faint"> </span>;
+  if (column.type === "select") return <Chip tone={toneFor(String(value))}>{String(value)}</Chip>;
+  if (column.type === "number") return <span className="tabular-nums">{n(Number(value))}</span>;
   return <>{formatValue(value)}</>;
 }
 
 /** Inline editor. Calls onDone(value) on Enter/blur, onDone(null) on Escape. */
 function CellEditor({ column, initial, onDone }: { column: Column; initial: string; onDone: (v: string | null) => void }) {
   const [v, setV] = useState(initial);
-  const cls = "h-8 w-full border-0 bg-white px-3 text-sm outline-none ring-2 ring-inset ring-blue-400";
+  const cls = "h-9 w-full rounded-lg border-0 bg-surface px-3 text-sm outline-none ring-2 ring-inset ring-accent/60";
   const keys = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") onDone(v);
     if (e.key === "Escape") onDone(null);

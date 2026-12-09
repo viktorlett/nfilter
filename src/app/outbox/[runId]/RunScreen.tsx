@@ -2,20 +2,30 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Badge, Button, ErrorText, Spinner } from "@/components/ui";
+import { IconChevronLeft } from "@/components/icons";
+import { Button, Card, Chip, ErrorText, PageHeader, ProgressBar, Spinner } from "@/components/ui";
+import { RUN_STATUS_TONE } from "@/lib/appearance";
 import { api } from "@/lib/client";
-import { CHANNEL_LABELS, type ActionMessage, type ActionRun } from "@/lib/types";
+import { useI18n } from "@/i18n/client";
+import type { ActionMessage, ActionRun } from "@/lib/types";
 
 const PAGE = 100;
 
 export function RunScreen() {
   const { runId } = useParams<{ runId: string }>();
+  const { t, dt } = useI18n();
   const [page, setPage] = useState(1);
   const [data, setData] = useState<{ run: ActionRun; messages: ActionMessage[] } | null>(null);
   const [error, setError] = useState("");
+  const active = data?.run.status === "queued" || data?.run.status === "running";
   useEffect(() => {
-    api<{ run: ActionRun; messages: ActionMessage[] }>(`/api/runs/${runId}?page=${page}`).then(setData, (e) => setError(e.message));
-  }, [runId, page]);
+    const load = () =>
+      api<{ run: ActionRun; messages: ActionMessage[] }>(`/api/runs/${runId}?page=${page}`).then(setData, (e) => setError(e.message));
+    load();
+    if (!active) return;
+    const timer = setInterval(load, 2000); // still sending in the background
+    return () => clearInterval(timer);
+  }, [runId, page, active]);
 
   if (error) return <ErrorText>{error}</ErrorText>;
   if (!data) return <Spinner />;
@@ -23,51 +33,73 @@ export function RunScreen() {
   const tone = { sent: "green", failed: "red", skipped: "amber" } as const;
 
   return (
-    <div className="space-y-4">
-      <div>
-        <Link href="/outbox" className="text-xs text-neutral-500 hover:text-neutral-800">
-          ← Outbox
-        </Link>
-        <h1 className="text-2xl font-bold tracking-tight">
-          {CHANNEL_LABELS[run.channel]} to {run.viewName ?? "(deleted view)"}
-        </h1>
-        <p className="text-sm text-neutral-500">
-          {run.databaseName} · {run.createdAt} · provider <Badge>{run.provider}</Badge> · {run.sent} sent, {run.failed} failed,{" "}
-          {run.skipped} skipped of {run.total}
-        </p>
-      </div>
-      <div className="overflow-auto rounded-lg border border-neutral-200 bg-white">
-        <table className="w-full text-sm">
-          <thead className="bg-neutral-50 text-left text-xs text-neutral-500">
+    <div className="space-y-5">
+      <PageHeader
+        back={
+          <Link href="/outbox" className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink">
+            <IconChevronLeft size={14} />
+            {t("outbox.title")}
+          </Link>
+        }
+        title={run.name || t("run.heading", { channel: t(`channels.${run.channel}`), view: run.viewName ?? t("common.deletedView") })}
+        subtitle={[
+          run.name && t("run.heading", { channel: t(`channels.${run.channel}`), view: run.viewName ?? t("common.deletedView") }),
+          run.databaseName,
+          run.templateName && t("outbox.fromTemplate", { name: run.templateName }),
+          dt(run.createdAt),
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+        actions={
+          <>
+            <Chip tone={run.provider === "mock" ? "amber" : "gray"}>
+              {t("run.provider")}: {run.provider}
+            </Chip>
+            <Chip tone={RUN_STATUS_TONE[run.status]}>{t(`runStatus.${run.status}`)}</Chip>
+          </>
+        }
+      />
+      <Card className="p-5">
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+          <span className="font-semibold">
+            {t("run.summary", { sent: run.sent, failed: run.failed, skipped: run.skipped, total: run.total })}
+            {active ? ` ${t("run.soFar")}` : ""}
+          </span>
+        </div>
+        <ProgressBar value={run.sent + run.failed + run.skipped} total={run.total} tone={run.failed > 0 ? "amber" : "green"} label={t("run.status")} />
+      </Card>
+      <Card className="overflow-auto">
+        <table className="w-full min-w-[720px] border-separate border-spacing-0 text-sm">
+          <thead className="text-left text-xs font-semibold text-ink-muted">
             <tr>
-              <th className="px-3 py-2">Recipient</th>
-              <th className="px-3 py-2">Status</th>
-              {run.channel === "email" && <th className="px-3 py-2">Subject</th>}
-              <th className="px-3 py-2">Message</th>
-              <th className="px-3 py-2">Note</th>
+              <th className="border-b border-line px-5 py-3.5">{t("run.recipient")}</th>
+              <th className="border-b border-line px-3 py-3.5">{t("run.status")}</th>
+              {run.channel === "email" && <th className="border-b border-line px-3 py-3.5">{t("run.subject")}</th>}
+              <th className="border-b border-line px-3 py-3.5">{t("run.message")}</th>
+              <th className="border-b border-line px-5 py-3.5">{t("run.note")}</th>
             </tr>
           </thead>
           <tbody>
             {messages.map((m) => (
-              <tr key={m.id} className="border-t border-neutral-100 align-top">
-                <td className="whitespace-nowrap px-3 py-2">{m.recipient ?? <span className="text-neutral-400">—</span>}</td>
-                <td className="px-3 py-2">
-                  <Badge tone={tone[m.status]}>{m.status}</Badge>
+              <tr key={m.id} className="align-top transition hover:bg-surface-muted/60">
+                <td className="whitespace-nowrap border-b border-line/70 px-5 py-3 font-medium">{m.recipient ?? <span className="text-ink-faint">—</span>}</td>
+                <td className="border-b border-line/70 px-3 py-3">
+                  <Chip tone={tone[m.status]}>{t(`messageStatus.${m.status}`)}</Chip>
                 </td>
-                {run.channel === "email" && <td className="px-3 py-2">{m.subject}</td>}
-                <td className="max-w-md whitespace-pre-wrap px-3 py-2 text-neutral-700">{m.body}</td>
-                <td className="px-3 py-2 text-xs text-neutral-500">{m.error ?? m.providerMessageId}</td>
+                {run.channel === "email" && <td className="border-b border-line/70 px-3 py-3">{m.subject}</td>}
+                <td className="max-w-md whitespace-pre-wrap border-b border-line/70 px-3 py-3">{m.body}</td>
+                <td className="border-b border-line/70 px-5 py-3 text-xs text-ink-muted">{m.error ?? m.providerMessageId}</td>
               </tr>
             ))}
           </tbody>
         </table>
-      </div>
+      </Card>
       <div className="flex justify-end gap-2">
         <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-          ← Prev
+          {t("common.prev")}
         </Button>
         <Button size="sm" disabled={messages.length < PAGE} onClick={() => setPage(page + 1)}>
-          Next →
+          {t("common.next")}
         </Button>
       </div>
     </div>

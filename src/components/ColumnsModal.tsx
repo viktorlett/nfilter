@@ -5,7 +5,9 @@ import { ColumnRow, draftToInput, newDraftColumn, type DraftColumn } from "./Col
 import { Badge, Button, ErrorText, Input, Modal } from "./ui";
 import { toast } from "./Toaster";
 import { api } from "@/lib/client";
-import { COLUMN_TYPE_LABELS, type Column, type DatabaseDetail } from "@/lib/types";
+import type { Column, DatabaseDetail } from "@/lib/types";
+import { useI18n } from "@/i18n/client";
+import { isIndexable } from "@/lib/indexable";
 
 export function ColumnsModal({
   open,
@@ -19,6 +21,7 @@ export function ColumnsModal({
   onChanged: () => void;
 }) {
   const router = useRouter();
+  const { t } = useI18n();
   const [draft, setDraft] = useState<DraftColumn>(newDraftColumn());
   const [error, setError] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<number | "db" | null>(null);
@@ -54,10 +57,10 @@ export function ColumnsModal({
   };
 
   return (
-    <Modal open={open} onClose={onClose} title={`Columns of ${db.name}`} wide>
+    <Modal open={open} onClose={onClose} title={t("columns.title", { name: db.name })} wide>
       <div className="space-y-5">
         <ErrorText>{error}</ErrorText>
-        <div className="divide-y divide-neutral-100 rounded-lg border border-neutral-200">
+        <div className="divide-y divide-line rounded-2xl ring-1 ring-line">
           {db.columns.map((c, i) => (
             <div key={c.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
               <Input
@@ -65,29 +68,55 @@ export function ColumnsModal({
                 defaultValue={c.name}
                 onBlur={(e) => e.target.value.trim() !== c.name && patch(c, { name: e.target.value.trim() })}
               />
-              <Badge>{COLUMN_TYPE_LABELS[c.type]}</Badge>
-              <code className="text-xs text-neutral-400">{`{{${c.key}}}`}</code>
+              <Badge>{t(`columnTypes.${c.type}`)}</Badge>
+              <code className="text-xs text-ink-faint">{`{{${c.key}}}`}</code>
               {c.type === "select" && (
                 <Input
                   className="h-8 min-w-48 flex-1 text-xs"
                   defaultValue={c.options.join(", ")}
-                  title="Options, comma separated"
+                  title={t("columns.options")}
                   onBlur={(e) => {
                     const opts = e.target.value.split(",").map((o) => o.trim()).filter(Boolean);
                     if (opts.join(",") !== c.options.join(",")) patch(c, { options: opts });
                   }}
                 />
               )}
+              {isIndexable(c.type) && (
+                <button
+                  type="button"
+                  className="rounded border border-line px-1.5 py-0.5 text-xs text-ink-muted hover:bg-surface-muted"
+                  title={
+                    c.indexStatus === "failed"
+                      ? (c.indexError ?? t("columns.indexFailedHelp"))
+                      : t("columns.indexHelp")
+                  }
+                  disabled={c.indexStatus === "building"}
+                  onClick={() =>
+                    run(
+                      () => api(`/api/databases/${db.id}/columns/${c.id}/index`, { method: c.indexStatus === "ready" ? "DELETE" : "PUT" }),
+                      c.indexStatus === "ready" ? t("columns.indexOffToast", { name: c.name }) : t("columns.indexingToast", { name: c.name }),
+                    )
+                  }
+                >
+                  {c.indexStatus === "ready"
+                    ? t("columns.indexed")
+                    : c.indexStatus === "building"
+                      ? t("columns.indexing")
+                      : c.indexStatus === "failed"
+                        ? t("columns.indexFailed")
+                        : t("columns.indexOff")}
+                </button>
+              )}
               {c.type !== "boolean" && (
-                <label className="flex items-center gap-1 text-xs text-neutral-600">
+                <label className="flex items-center gap-1 text-xs text-ink-muted">
                   <input type="checkbox" checked={c.required} onChange={(e) => patch(c, { required: e.target.checked })} />
-                  Required
+                  {t("common.requiredCheckbox")}
                 </label>
               )}
-              <Button variant="ghost" size="sm" onClick={() => move(i, -1)} aria-label="Move up">
+              <Button variant="ghost" size="sm" onClick={() => move(i, -1)} aria-label={t("common.moveUp")}>
                 ↑
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => move(i, 1)} aria-label="Move down">
+              <Button variant="ghost" size="sm" onClick={() => move(i, 1)} aria-label={t("common.moveDown")}>
                 ↓
               </Button>
               {confirmDelete === c.id ? (
@@ -95,27 +124,27 @@ export function ColumnsModal({
                   variant="danger"
                   size="sm"
                   onClick={() =>
-                    run(() => api(`/api/databases/${db.id}/columns/${c.id}`, { method: "DELETE" }), `Deleted ${c.name}`).then(() =>
+                    run(() => api(`/api/databases/${db.id}/columns/${c.id}`, { method: "DELETE" }), t("columns.deleted", { name: c.name })).then(() =>
                       setConfirmDelete(null),
                     )
                   }
                 >
-                  Delete column and its data?
+                  {t("columns.confirmDelete")}
                 </Button>
               ) : (
-                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(c.id)} aria-label="Delete column">
+                <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(c.id)} aria-label={t("columns.delete")}>
                   🗑
                 </Button>
               )}
             </div>
           ))}
         </div>
-        <p className="text-xs text-neutral-500">
-          A column&apos;s type can&apos;t change after it is created. Use the <code>{"{{key}}"}</code> shown above in message templates.
+        <p className="text-xs text-ink-muted">
+          {t("columns.typeNoteBefore")} <code>{"{{key}}"}</code> {t("columns.typeNoteAfter")}
         </p>
 
-        <div className="space-y-2 rounded-lg bg-neutral-50 p-3">
-          <h3 className="text-sm font-medium">Add a column</h3>
+        <div className="space-y-3 rounded-2xl bg-surface-muted p-4">
+          <h3 className="text-sm font-medium">{t("columns.addTitle")}</h3>
           <ColumnRow value={draft} onChange={setDraft} />
           <Button
             variant="primary"
@@ -124,19 +153,19 @@ export function ColumnsModal({
             onClick={async () => {
               const ok = await run(
                 () => api(`/api/databases/${db.id}/columns`, { method: "POST", json: draftToInput(draft) }),
-                `Added ${draft.name}`,
+                t("columns.added", { name: draft.name }),
               );
               if (ok) setDraft(newDraftColumn());
             }}
           >
-            Add column
+            {t("columns.add")}
           </Button>
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border border-red-200 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-rose-50/60 p-4 ring-1 ring-rose-200">
           <div className="text-sm">
-            <p className="font-medium text-red-700">Delete database</p>
-            <p className="text-neutral-500">Removes all rows, views and outbox history.</p>
+            <p className="font-semibold text-rose-700">{t("columns.deleteDatabase")}</p>
+            <p className="text-ink-muted">{t("columns.deleteDatabaseHelp")}</p>
           </div>
           {confirmDelete === "db" ? (
             <Button
@@ -146,11 +175,11 @@ export function ColumnsModal({
                 router.push("/");
               }}
             >
-              Yes, delete {db.name}
+              {t("columns.confirmDeleteDatabase", { name: db.name })}
             </Button>
           ) : (
             <Button variant="danger" onClick={() => setConfirmDelete("db")}>
-              Delete…
+              {t("columns.deleteDatabaseButton")}
             </Button>
           )}
         </div>

@@ -1,6 +1,8 @@
-// Creates a fresh schema in the test database once per `vitest` run.
-import { readFile } from "node:fs/promises";
+// Rebuilds the test database from the Drizzle migrations once per `vitest` run.
 import path from "node:path";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/mysql2";
+import { migrate } from "drizzle-orm/mysql2/migrator";
 import mysql from "mysql2/promise";
 import { loadEnv } from "vite";
 
@@ -12,9 +14,15 @@ export default async function setup() {
   if (!dbName.endsWith("_test")) {
     throw new Error(`Refusing to run API tests against "${dbName}": the test database name must end in _test.`);
   }
-  const conn = await mysql.createConnection({ uri: url, multipleStatements: true });
-  const tables = ["nf_action_messages", "nf_action_runs", "nf_views", "nf_records", "nf_columns", "nf_databases"];
-  await conn.query(`SET FOREIGN_KEY_CHECKS = 0; ${tables.map((t) => `DROP TABLE IF EXISTS ${t};`).join(" ")} SET FOREIGN_KEY_CHECKS = 1;`);
-  await conn.query(await readFile(path.resolve(__dirname, "../../db/schema.sql"), "utf8"));
+  const conn = await mysql.createConnection({ uri: url });
+  const db = drizzle(conn);
+  // Drop everything (including Drizzle's migration journal) so every run starts from migration 0000.
+  const [tables] = (await db.execute(
+    sql`SELECT table_name AS name FROM information_schema.tables WHERE table_schema = DATABASE()`,
+  )) as unknown as [{ name: string }[]];
+  await db.execute(sql`SET FOREIGN_KEY_CHECKS = 0`);
+  for (const t of tables) await db.execute(sql.raw(`DROP TABLE \`${t.name}\``));
+  await db.execute(sql`SET FOREIGN_KEY_CHECKS = 1`);
+  await migrate(db, { migrationsFolder: path.resolve(__dirname, "../../drizzle") });
   await conn.end();
 }

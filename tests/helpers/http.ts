@@ -1,3 +1,5 @@
+import { testUser } from "./auth";
+
 type RouteHandler = (req: Request, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
 export interface CallOptions {
@@ -7,6 +9,10 @@ export interface CallOptions {
   params?: Record<string, string | number>;
   json?: unknown;
   body?: BodyInit;
+  /** Cookie header. Defaults to the test user's session; pass null to call signed out. */
+  cookie?: string | null;
+  /** Extra request headers (e.g. Origin). */
+  headers?: Record<string, string>;
 }
 
 export interface CallResult<T = any> {
@@ -19,9 +25,13 @@ export interface CallResult<T = any> {
 /** Invokes a Next.js route handler directly, the way the framework would. */
 export async function call<T = any>(handler: RouteHandler, opts: CallOptions = {}): Promise<CallResult<T>> {
   const { method = "GET", url = "/", params = {}, json, body } = opts;
+  const cookie = opts.cookie === undefined ? testUser().cookie : opts.cookie;
+  const headers: Record<string, string> = { ...opts.headers };
+  if (json !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
   const req = new Request(new URL(url, "http://test.local"), {
     method,
-    headers: json !== undefined ? { "content-type": "application/json" } : undefined,
+    headers,
     body: json !== undefined ? JSON.stringify(json) : body,
   });
   const stringParams = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)]));

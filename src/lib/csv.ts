@@ -1,5 +1,6 @@
 import "server-only";
 import Papa from "papaparse";
+import { matchHeaders, type ColumnMatch } from "./header-match";
 import type { Column, DataRecord, RecordData } from "./types";
 import { formatValue, parseValue } from "./values";
 
@@ -10,81 +11,109 @@ export interface ImportIssue {
 }
 
 export interface ImportResult {
+  /** True when every row is valid and nothing blocks the file: a strict import may go ahead. */
   ok: boolean;
+  /** The parsed rows, only when ok (strict import). */
   rows: RecordData[];
+  /** File problems first, then row problems (capped at 200), for display. */
   issues: ImportIssue[];
+  /** Data rows in the file, blank lines not counted. */
   totalRows: number;
+  /** Which header each database column was read from (empty when the file has no header row). */
+  columns: ColumnMatch[];
+  /** Headers that match no column; their values are left out. */
+  ignored: string[];
+  /** False when the file itself is unusable (unreadable, no header, missing or ambiguous columns): nothing can be imported. */
+  fileOk: boolean;
+  /** The header row as written in the file. */
+  header: string[];
+  /** Rows that passed every check, in file order (also when other rows failed). */
+  validRows: RecordData[];
+  /** Rows that failed, with their original values and every reason. */
+  invalidRows: InvalidRow[];
+}
+
+/** A data row that can't be imported: its line in the file, the cells as written and why. */
+export interface InvalidRow {
+  line: number;
+  cells: string[];
+  errors: { column?: string; message: string }[];
 }
 
 const MAX_ISSUES = 200;
-const norm = (s: string) => s.trim().toLowerCase();
+const isBlank = (cells: string[]) => cells.every((c) => !c.trim());
 
 /**
- * Parses a CSV and validates it strictly against the database definition:
- * - every header must match a column (by name or key, case-insensitive)
+ * Parses a CSV and checks it against the database definition:
+ * - headers are matched to columns in any order, ignoring case, accents and separators (see matchHeaders);
+ *   headers that match no column are ignored, ambiguous or repeated ones are problems
  * - every required column must be present
  * - every cell must parse as its column's type
- * Nothing is imported unless the whole file is valid.
+ * Problems with the file block everything. Problems with a row only affect that row: `ok` is false (a strict
+ * import refuses the file) but `validRows` still holds the good rows for an import that skips the bad ones.
+ * Blank lines are ignored; line numbers count every record of the file, header included.
  */
 export function parseCsvForDatabase(text: string, columns: Column[]): ImportResult {
-  const parsed = Papa.parse<string[]>(text.replace(/^﻿/, ""), { skipEmptyLines: "greedy" });
-  const issues: ImportIssue[] = [];
-  // A file with a single column has no delimiter to detect; that is not a problem.
-  const formatErrors = parsed.errors.filter((e) => e.type !== "Delimiter");
-  for (const e of formatErrors.slice(0, 20)) {
-    issues.push({ row: e.row !== undefined ? e.row + 1 : undefined, message: `CSV format error: ${e.message}` });
+  const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), { skipEmptyLines: false });
+  const fileIssues: ImportIssue[] = [];
+  // A file with a single column has no delimiter to detect; that is not a problem. Anything else (an unclosed
+  // quote, say) means the rows can't be trusted, so it blocks the whole file.
+  for (const e of parsed.errors.filter((e) => e.type !== "Delimiter").slice(0, 20)) {
+    fileIssues.push({ row: e.row !== undefined ? e.row + 1 : undefined, message: `CSV format error: ${e.message}` });
   }
-  const [header, ...body] = parsed.data;
-  if (!header || header.every((h) => !h.trim())) {
-    return { ok: false, rows: [], issues: [{ message: "The file is empty or has no header row" }], totalRows: 0 };
+  const headerIndex = parsed.data.findIndex((cells) => !isBlank(cells));
+  const empty = { rows: [], totalRows: 0, columns: [], ignored: [], header: [], validRows: [], invalidRows: [] };
+  if (headerIndex < 0) {
+    return { ok: false, fileOk: false, issues: [{ message: "The file is empty or has no header row" }], ...empty };
+  }
+  const header = parsed.data[headerIndex];
+  const body = parsed.data
+    .map((cells, i) => ({ cells, line: i + 1 }))
+    .slice(headerIndex + 1)
+    .filter((r) => !isBlank(r.cells));
+
+  const match = matchHeaders(header, columns);
+  const mapping = match.byPosition;
+  const seen = new Set(mapping.filter((c) => c).map((c) => c!.key));
+  for (const issue of match.issues) fileIssues.push({ row: headerIndex + 1, ...issue });
+  const report = { columns: match.columns, ignored: match.ignored, header, totalRows: body.length };
+  if (fileIssues.length) {
+    return { ok: false, fileOk: false, rows: [], issues: fileIssues, validRows: [], invalidRows: [], ...report };
   }
 
-  const byName = new Map<string, Column>();
-  for (const c of columns) {
-    byName.set(norm(c.name), c);
-    byName.set(norm(c.key), c);
-  }
-  const mapping: (Column | null)[] = [];
-  const seen = new Set<string>();
-  header.forEach((h, i) => {
-    const col = byName.get(norm(h));
-    if (!col) {
-      issues.push({ row: 1, column: h, message: `Header "${h}" (column ${i + 1}) is not defined in this database` });
-      mapping.push(null);
-    } else if (seen.has(col.key)) {
-      issues.push({ row: 1, column: h, message: `Column "${col.name}" appears more than once` });
-      mapping.push(null);
-    } else {
-      seen.add(col.key);
-      mapping.push(col);
-    }
-  });
-  for (const c of columns) {
-    if (c.required && !seen.has(c.key)) issues.push({ row: 1, column: c.name, message: `Required column "${c.name}" is missing` });
-  }
-  if (issues.length) return { ok: false, rows: [], issues, totalRows: body.length };
-
-  const rows: RecordData[] = [];
-  body.forEach((cells, idx) => {
-    const line = idx + 2;
+  const validRows: RecordData[] = [];
+  const invalidRows: InvalidRow[] = [];
+  for (const { cells, line } of body) {
     if (cells.length !== header.length) {
-      if (issues.length < MAX_ISSUES)
-        issues.push({ row: line, message: `Expected ${header.length} values but found ${cells.length}` });
-      return;
+      invalidRows.push({ line, cells, errors: [{ message: `Expected ${header.length} values but found ${cells.length}` }] });
+      continue;
     }
     const data: RecordData = {};
+    const errors: InvalidRow["errors"] = [];
     mapping.forEach((col, i) => {
       if (!col) return;
       const r = parseValue(col, cells[i]);
       if (r.ok) data[col.key] = r.value;
-      else if (issues.length < MAX_ISSUES) issues.push({ row: line, column: col.name, message: `${col.name} ${r.error}` });
+      else errors.push({ column: col.name, message: `${col.name} ${r.error}` });
     });
+    if (errors.length) {
+      invalidRows.push({ line, cells, errors });
+      continue;
+    }
     // Columns not present in the file get their empty value.
     for (const c of columns) if (!(c.key in data) && !seen.has(c.key)) data[c.key] = c.type === "boolean" ? false : null;
-    rows.push(data);
-  });
+    validRows.push(data);
+  }
+
+  const issues: ImportIssue[] = [];
+  for (const r of invalidRows) {
+    for (const e of r.errors) {
+      if (issues.length < MAX_ISSUES) issues.push({ row: r.line, ...e });
+    }
+  }
   if (issues.length >= MAX_ISSUES) issues.push({ message: `Stopped after ${MAX_ISSUES} problems` });
-  return { ok: issues.length === 0, rows: issues.length ? [] : rows, issues, totalRows: body.length };
+  const ok = invalidRows.length === 0;
+  return { ok, fileOk: true, rows: ok ? validRows : [], issues, validRows, invalidRows, ...report };
 }
 
 export function templateCsv(columns: Column[]): string {

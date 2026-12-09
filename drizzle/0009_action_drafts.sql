@@ -1,0 +1,1 @@
+ALTER TABLE `action_runs` MODIFY COLUMN `status` enum('draft','queued','running','completed','failed') NOT NULL DEFAULT 'queued';

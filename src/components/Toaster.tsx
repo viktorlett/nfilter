@@ -28,8 +28,8 @@ export function Toaster() {
         <div
           key={t.id}
           className={
-            "pointer-events-auto max-w-sm rounded-lg px-4 py-2.5 text-sm shadow-lg " +
-            (t.kind === "error" ? "bg-red-600 text-white" : t.kind === "success" ? "bg-green-700 text-white" : "bg-neutral-900 text-white")
+            "pointer-events-auto max-w-sm rounded-2xl px-4 py-3 text-sm font-semibold shadow-pop " +
+            (t.kind === "error" ? "bg-rose-600 text-white" : t.kind === "success" ? "bg-emerald-700 text-white" : "bg-ink text-white")
           }
         >
           {t.message}

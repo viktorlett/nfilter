@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import * as records from "@/app/api/databases/[id]/records/route";
 import * as record from "@/app/api/databases/[id]/records/[recordId]/route";
 import * as bulkDelete from "@/app/api/databases/[id]/records/delete/route";
@@ -48,21 +48,25 @@ const CASES: [string, object, (r: Row) => boolean][] = [
   ],
 ];
 
-describe("POST /api/databases/:id/records/query", () => {
+// Every query is run twice: reading the JSON documents (indexed: false) and reading the lookup index (true).
+// Both must give the same rows, in the same order.
+describe.each([false, true])("POST /api/databases/:id/records/query (indexed: %s)", (indexed) => {
+  const seed = () => seedCustomers({ indexed });
+
   it.each(CASES)("filter: %s", async (_label, node, predicate) => {
-    const id = await seedCustomers();
+    const id = await seed();
     const filter = "type" in node && (node as { type: string }).type === "group" ? node : and(node);
     expect(await queryNames(id, filter)).toEqual(names(CUSTOMERS.filter((r) => predicate(r as Row))));
   });
 
-  it("sorts with empty values last, and paginates", async () => {
-    const id = await seedCustomers();
+  it("sorts (empty values first when ascending, last when descending), and paginates", async () => {
+    const id = await seed();
     const asc = await call(query.POST, {
       method: "POST",
       params: { id },
       json: { sorts: [{ columnKey: "lifetime_value", direction: "asc" }], pageSize: 10 },
     });
-    expect(asc.data.records.map((r: { data: Row }) => r.data.lifetime_value)).toEqual([0, 450, 1200, 9800.5, null]);
+    expect(asc.data.records.map((r: { data: Row }) => r.data.lifetime_value)).toEqual([null, 0, 450, 1200, 9800.5]);
 
     const page2 = await call(query.POST, {
       method: "POST",
@@ -74,7 +78,7 @@ describe("POST /api/databases/:id/records/query", () => {
   });
 
   it("rejects unknown columns, bad operators and bad values", async () => {
-    const id = await seedCustomers();
+    const id = await seed();
     for (const f of [cond("nope", "equals", "x"), cond("plan", "gt", "1"), cond("lifetime_value", "gt", "abc")]) {
       const res = await call(query.POST, { method: "POST", params: { id }, json: { filter: and(f) } });
       expect(res.status).toBe(400);
@@ -126,5 +130,32 @@ describe("record create / update / delete", () => {
     const bulk = await call(bulkDelete.POST, { method: "POST", params: { id }, json: { ids: [ids[1], ids[2], 99999] } });
     expect(bulk.data).toEqual({ deleted: 2 });
     expect((await call(query.POST, { method: "POST", params: { id }, json: {} })).data.total).toBe(2);
+  });
+});
+
+describe("totals", () => {
+  it("caps the count and says so, instead of counting millions of rows", async () => {
+    const id = await seedCustomers();
+    vi.stubEnv("NFILTER_COUNT_CAP", "3");
+    const res = await call(query.POST, { method: "POST", params: { id }, json: {} });
+    expect(res.data).toMatchObject({ total: 3, totalCapped: true });
+    expect(res.data.records).toHaveLength(5); // the page itself is not capped
+    const exact = await call(query.POST, { method: "POST", params: { id }, json: { filter: and(cond("plan", "equals", "Free")) } });
+    expect(exact.data).toMatchObject({ total: 1, totalCapped: false });
+    vi.unstubAllEnvs();
+  });
+
+  it("skips the count when includeTotal is false", async () => {
+    const id = await seedCustomers();
+    const res = await call(query.POST, { method: "POST", params: { id }, json: { includeTotal: false, pageSize: 2 } });
+    expect(res.data.total).toBeNull();
+    expect(res.data.records).toHaveLength(2);
+  });
+
+  it("returns only the count when countOnly is true", async () => {
+    const id = await seedCustomers();
+    const res = await call(query.POST, { method: "POST", params: { id }, json: { countOnly: true } });
+    expect(res.data.records).toEqual([]);
+    expect(res.data.total).toBeGreaterThan(0);
   });
 });

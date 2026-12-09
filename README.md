@@ -1,10 +1,10 @@
-# nfilter
+# nFilter
 
 A Notion-style database tool: create databases with your own typed columns, import CSV files that must
 follow the database definition, filter rows in a grid, and save filters as named **views**. A saved view is
 a dataset you can act on: **send email, SMS, WhatsApp**, or **export CSV**.
 
-Stack: Next.js 16 (App Router) · React 19 · Tailwind CSS 4 · MySQL 8 (`mysql2`) · Zod · Papa Parse.
+Stack: Next.js 16 (App Router) · React 19 · Tailwind CSS 4 · MySQL 8 · Drizzle ORM (`mysql2` driver) · Zod · Papa Parse.
 
 ## Getting started
 
@@ -19,7 +19,8 @@ mysql -u root -p -e "CREATE DATABASE nfilter; CREATE USER 'nfilter'@'localhost' 
 # 2. Configure the connection
 cp .env.example .env.local      # then edit DATABASE_URL if needed
 
-# 3. Create the tables, and optionally load a sample "Customers" database (200 rows, 2 views)
+# 3. Create the tables (applies the Drizzle migrations in drizzle/), and optionally load a sample
+#    "Customers" database (200 rows, 2 views)
 npm run db:migrate
 npm run db:seed
 
@@ -29,6 +30,9 @@ npm run dev                     # http://localhost:3000
 
 On macOS with Homebrew: `brew install mysql && brew services start mysql`.
 
+Open the app and create an account. The first account to sign up becomes the owner of any data that
+existed before accounts were added (it was moved into "My workspace" by the migration).
+
 ## Tests
 
 ```bash
@@ -37,7 +41,7 @@ npm run test:unit   # pure functions, no database
 npm run test:api    # every route handler against a real MySQL test database
 ```
 
-API tests need a database whose name ends in `_test` (its `nf_` tables are dropped and recreated on each run):
+API tests need a database whose name ends in `_test` (all its tables are dropped and recreated from the migrations on each run):
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE nfilter_test; GRANT ALL ON nfilter_test.* TO 'nfilter'@'localhost';"
@@ -46,25 +50,80 @@ mysql -u root -p -e "CREATE DATABASE nfilter_test; GRANT ALL ON nfilter_test.* T
 Override the connection with `TEST_DATABASE_URL` in `.env.local`. Every change must come with unit and API tests;
 see `CLAUDE.md` and `docs/testing.md`.
 
+## Database schema and migrations
+
+The schema lives in `src/db/schema.ts` (Drizzle). Migrations are generated SQL files in `drizzle/`.
+
+```bash
+# after editing src/db/schema.ts
+npm run db:generate -- --name add_something   # writes drizzle/000N_add_something.sql
+npm run db:migrate                            # applies pending migrations
+npm run db:studio                             # browse the data in Drizzle Studio
+npm run db:backup -- ~/nfilter-backup.sql     # mysqldump of DATABASE_URL (set MYSQLDUMP if it is not on PATH)
+```
+
+The core data tables carry the `nf_` prefix: `nf_databases`, `nf_columns`, `nf_views`, `nf_view_columns` and
+`nf_view_cell_values` (`DATABASES`, `COLUMNS` and `VIEWS` are MySQL keywords and `information_schema` table names).
+Everything else has a plain name (`users`, `workspaces`, `records`, `record_index`, `jobs`, `action_runs`, …).
+Migrations `0004_drop_nf_prefix` and `0006_nf_view_tables` renamed tables in place with `RENAME TABLE`, so existing
+data is kept. `tests/unit/table-names.test.ts` fails if source code uses an old name.
+
+Commit the generated files in `drizzle/` with the schema change. The API tests build the test database from
+these migrations and fail if they don't match `src/db/schema.ts`.
+
+User data in a row is not a SQL column: each row's values are a JSON document, so adding a column to a user's
+database needs no migration. Filters on those values are built with Drizzle's `sql` template in `src/lib/filters.ts`.
+
 ## How it works
 
 | Concept | What it is |
 | --- | --- |
 | **Database** | A named table you define. Each has any number of typed columns. |
 | **Column** | `text`, `number`, `email`, `phone`, `date` (YYYY-MM-DD), `boolean` (checkbox) or `select` (fixed options). Columns can be required. Each gets a `key` (e.g. `full_name`) used in message templates. |
-| **Row** | Stored as a JSON document in `nf_records.data`, keyed by column key. Values are validated and normalized against the column type on every write (emails lowercased, phones stripped to `+digits`, select values matched to their option). |
-| **Filter** | A tree of conditions joined by AND/OR, with nested groups. Operators depend on column type (contains, is, >, before, is any of, is empty, …). It compiles to a parameterized MySQL `WHERE` over `JSON_EXTRACT`. |
+| **Row** | Stored as a JSON document in `records.data`, keyed by column key. Values are validated and normalized against the column type on every write (emails lowercased, phones stripped to `+digits`, select values matched to their option). |
+| **Filter** | A tree of conditions joined by AND/OR, with nested groups. Operators depend on column type (contains, is, >, before, is any of, is empty, …). It compiles to a parameterized Drizzle `sql` condition over `JSON_EXTRACT`. |
 | **View** | A saved filter + sort. A database has many views; they show as tabs above the grid. |
-| **Action** | Runs on a saved view: every row the view matches at that moment. Email / SMS / WhatsApp use message templates like `Hi {{full_name}}`; results land in the **Outbox**. |
+| **View column** | A column that exists in one view only (**+ Add column** at the end of the grid while a view is open), e.g. "Contacted?" or "Campaign note" for one audience. Same types as database columns, never required, at most 20 per view. Values are stored per view and row in `nf_view_cell_values`, so they never appear in the database, other views, imports or templates. A view's filter, sort, CSV export and actions (recipient and `{{placeholders}}`) can use them. Deleting the column, the view or the row deletes the values. |
+| **Form** | A Google Form, Microsoft Form or other https form linked to a view (**Forms** next to Filter/Sort; one form per view, `MAX_VIEW_FORMS` in `src/lib/types.ts`). `{{form_link}}` (first form) or `{{form_link:<key>}}` in a message sends each row its link. Google Forms can be pre-filled per row: paste the form's "Get pre-filled link" link and map each `entry.<id>` to a column. Microsoft Forms can't be pre-filled by link, so everyone gets the same link. Answers come back into the **view's own columns**, matched to rows by an identifier column (usually Email): by CSV upload of the responses export, or one at a time through the form's webhook. |
+| **Message template** | A saved subject + message for one channel, for the whole workspace or one view (`nf_email_templates`). Pick, save and update them in the Actions dialog; list, edit, duplicate and delete them on **Message templates**. View templates are checked against that view's placeholders; workspace ones when they are used. A view template can link the view's form: `{{form_link}}` then opens that form. |
+| **Action** | **Save** keeps it to send later (status `draft`: nothing is sent and no rows are picked; Outbox → Saved lists them with Open, Send now, Duplicate, Delete); **Send** sends now. A saved action is sent to the rows its view matches at that moment, and can be sent only once. It has a name (shown in the Outbox; defaults to the template's name) and remembers the template it came from. Runs on a saved view: every row the view matches at that moment. Email / SMS / WhatsApp use message templates like `Hi {{full_name}}`; results land in the **Outbox**. |
 
 ### CSV import rules
 
-* The header row must use the database's column names (or keys), case-insensitive, in any order.
-* Unknown headers are rejected, required columns must be present, optional columns may be left out.
-* Every cell is checked against its column type. The import is all-or-nothing: if any line is invalid,
-  nothing is imported and you get a list of problems by line and column.
-* **Check file** validates without importing. **Download template** gives a CSV with the right headers.
+* Headers are matched to columns automatically, in any order: by exact name, then key, then ignoring letter case,
+  accents (Vietnamese included), spaces, hyphens, underscores and punctuation ("Full Name", "full_name", "FULL-NAME"
+  and "fullname" all match), see `src/lib/header-match.ts`.
+* Headers that match no column are ignored and listed (`ignored` in the response). A header that fits two columns,
+  or two headers that fit one column, stop the import with a message instead of a guess.
+* Required columns must be present (the error names the missing ones); optional columns may be left out.
+* The response's `columns` says which header each column was read from. It is informational only.
+* Every cell is checked against its column type. **Import** is all-or-nothing: if any line is invalid,
+  nothing is imported and you get a list of problems by line and column. Blank lines are ignored.
+* When only some rows are bad, **Import N valid rows (skip invalid)** imports the good rows in one transaction
+  (`?skipInvalid=1`, also with `dryRun=1`) and skips the rest. The answer gives `validCount`, `skippedCount` and
+  `skipped` (the first 1,000 skipped rows: line, original values, reasons) plus the file's `header`; the page turns that
+  into **Download skipped rows**, a CSV of the original values with an `error` column, to fix and import again.
+  Problems with the file itself (unreadable, missing required or ambiguous columns) still refuse it, with status 422.
+* Picking a file runs **Check file** (a dry run, `?dryRun=1`) by itself: it shows problems, which header each column
+  was read from, ignored columns and a preview of the first rows as they will be stored. **Check file** can be run again;
+  **Import** works with or without it. **Download template** gives a CSV with the right headers.
 * Samples: `samples/customers.csv` (valid for the seeded database) and `samples/customers-invalid.csv`.
+
+### Form responses
+
+* **CSV**: Google Forms → Responses → Download responses (.csv); Microsoft Forms → Open in Excel → save as CSV.
+  The identifier header is the form's identifier column name, or Email / Email Address. Timestamp-like and
+  metadata headers (ID, Start time, Name, …) and headers named like database columns are ignored; each other
+  header fills the view column with that name or key. With **Add view columns** a missing column is created with a
+  guessed type (number, date, checkbox, else text). The latest response per person wins. Rows outside the view,
+  without a match or with values that don't fit the column are skipped and can be downloaded as CSV.
+* **Webhook** `POST /api/forms/:token/responses` with `{ identifier, answers: { "<question title or column key>": value } }`
+  (no session; the token in the URL is the secret, stored hashed, shown once and replaceable with a new one;
+  64 KB body, 120 requests a minute per token). The Forms dialog gives a Google Apps Script (`onFormSubmit`) and Power
+  Automate steps (its HTTP action is a premium connector). The server must be reachable from the internet
+  (Google/Microsoft can't call `localhost`).
+* Not built (needs Google/Microsoft OAuth): reading responses or creating forms through their APIs, a
+  "form status" column (sent / opened / answered).
 
 ### Messaging providers
 
@@ -82,32 +141,67 @@ WhatsApp), implement `MessageProvider` in a new file, register it in `registry.t
 Actions currently run inside the request (fine for thousands of rows, capped at 10,000 per run). For larger
 sends, move `runViewAction` behind a job queue.
 
+## Accounts and workspaces
+
+- Every database, and everything in it (columns, rows, views, indexes, runs), belongs to one **workspace**.
+  `nf_databases.workspace_id` is the tenant key; `action_runs` carries a copy so the outbox needs no join.
+- Each account gets its own workspace on sign-up and can create more and switch between them (header menu).
+  Owners add existing accounts by email on the **Members** page; members see and edit everything in the
+  workspace; only owners manage members and rename it. A workspace always keeps at least one owner.
+- Sessions: a random token in an `httpOnly`, `SameSite=Lax` cookie (`Secure` in production), 30 days. Only its
+  SHA-256 is stored. Passwords use scrypt (`src/lib/passwords.ts`). Failed logins are limited per email
+  (10 per 15 minutes, in memory per server process).
+- Every API route goes through `handler()` in `src/lib/api.ts`, which requires a signed-in member of a
+  workspace and refuses cross-site writes. Routes then check ids with `src/lib/access.ts`; anything in
+  another workspace answers 404, the same as a missing id. `tests/api/tenancy.test.ts` calls every data
+  route as a signed-out user and as a user of another workspace.
+- `src/proxy.ts` sends pages to `/login` when there is no session cookie (the API answers 401 itself).
+
 ## API
+
+All routes except sign-up and login need the session cookie.
 
 | Method & path | Purpose |
 | --- | --- |
+| `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout` | Accounts and sessions |
+| `GET /api/auth/me`, `POST /api/auth/workspace` | Who am I (user, workspace, all workspaces) / switch workspace |
+| `GET/POST /api/workspaces`, `PATCH /api/workspaces/current` | List / create workspaces, rename the current one |
+| `GET/POST /api/workspaces/members`, `PATCH/DELETE /api/workspaces/members/:userId` | Members: add by email, change role, remove or leave |
 | `GET/POST /api/databases` | List / create (with columns) |
 | `GET/PATCH/DELETE /api/databases/:id` | Database with its columns and views |
 | `POST /api/databases/:id/columns`, `PATCH/DELETE …/columns/:columnId` | Manage columns |
-| `POST /api/databases/:id/records/query` | `{ filter, sorts, page, pageSize }` → `{ records, total }` |
+| `POST /api/databases/:id/records/query` | `{ filter, sorts, page, pageSize, viewId? }` → `{ records, total }`; with `viewId` each record has `viewData` |
 | `POST /api/databases/:id/records`, `PATCH/DELETE …/records/:recordId`, `POST …/records/delete` | Row CRUD, bulk delete |
 | `POST /api/databases/:id/import[?dryRun=1]` | Multipart `file` upload |
 | `GET /api/databases/:id/template` | CSV template |
-| `GET /api/databases/:id/export?viewId=…` (or `?filter=…&sorts=…`) | Streamed CSV export |
-| `GET/POST /api/databases/:id/views`, `GET/PATCH/DELETE /api/views/:viewId` | Saved views |
-| `GET/POST /api/views/:viewId/actions` | Run history / run `{ channel, recipientKey, subject?, body, dedupe }` |
-| `GET /api/runs`, `GET /api/runs/:runId` | Outbox |
+| `GET /api/databases/:id/export?viewId=…` (or `?filter=…&sorts=…`, also together) | Streamed CSV export; a view's export includes its own columns |
+| `GET/POST /api/databases/:id/views`, `GET/PATCH/DELETE /api/views/:viewId` | Saved views. DELETE removes the view with all its data (own columns and values, forms, view templates, saved and sent actions with their messages) in one transaction and answers `{ deleted: {…counts} }`; 409 while one of its sends is queued or running. Database rows are kept. |
+| `POST /api/databases/:id/views` with `fromViewId` | A view made as the next step of another: `filter` is only this step's conditions and is stored ANDed after a locked snapshot of the source view's filter (`parentViewId`, `parentFilter`). `carryColumns` (default true) copies the source view's own columns with the same keys; `copyValues` (default true) also copies their values. Copies are independent; the parent can't be changed later. |
+| Row limit | `rowLimit` on a view (1–1,000,000, null for none) keeps only the first N rows of its filter in its sort order (by id without sorts). It applies to the grid, counts, export (`&limit=`), actions (stored with the run) and form matching. `POST …/records/query` takes `limit`. A step of a limited view stays inside its rows (`parentScope`). |
+| `GET /api/views/:viewId/impact` | What deleting the view would remove (the same counts, plus `activeRuns`) |
+| `POST /api/views/:viewId/columns`, `PATCH/DELETE …/columns/:columnId` | The view's own columns |
+| `GET/POST /api/views/:viewId/columns/:columnId/merge` | Merge a view column into the database. GET previews (`case: new|conflict`, filled/overwritten/unchanged/skipped counts); POST `{ force?, removeFromView? }` adds a database column (or, with `force`, writes into the existing one of the same key or name; 409 without it), copies the view's non-empty values into the rows in one transaction and keeps the lookup index current. |
+| `PUT /api/views/:viewId/cells` | `{ cells: [{ recordId, columnKey, value }] }` (up to 500, all or nothing; empty clears) |
+| `GET/POST /api/views/:viewId/forms`, `PATCH/DELETE …/forms/:formId` | The view's linked forms (POST answers the webhook `token` once) |
+| `POST /api/views/:viewId/forms/:formId/token` | New webhook token (the old one stops working) |
+| `POST /api/views/:viewId/forms/:formId/responses[?dryRun=1&createColumns=1]` | Multipart `file`: responses CSV into view columns |
+| `POST /api/forms/:token/responses` | Public webhook: `{ identifier, answers }` |
+| `GET /api/templates[?viewId=]`, `POST /api/templates`, `GET/PATCH/DELETE /api/templates/:templateId` | Message templates (`{ name, channel, subject, body, viewId?, formId? }`) |
+| `GET/POST /api/views/:viewId/actions` | Run history / run `{ name?, templateId?, channel, recipientKey, subject?, body, dedupe }` |
+| `GET /api/runs[?status=draft]`, `GET /api/runs/:runId` | Outbox (drafts only with `?status=draft`) |
+| `POST /api/views/:viewId/actions?save=1`, `PATCH/DELETE /api/runs/:runId`, `POST /api/runs/:runId/send` | Save an action, edit or delete it while unsent, send it (409 once sent) |
 | `GET /api/providers` | Which provider each channel uses |
 
 ## Project layout
 
 ```
-db/schema.sql              tables (nf_databases, nf_columns, nf_records, nf_views, nf_action_runs, nf_action_messages)
-scripts/                   migrate + seed
+src/db/schema.ts           Drizzle tables (users, workspaces, nf_databases, nf_columns, nf_views, nf_view_columns, nf_view_forms, nf_email_templates, records, …)
+drizzle/                   generated SQL migrations
+scripts/                   migrate + seed (run with tsx)
 src/lib/types.ts           shared types, column types, operators per type
 src/lib/values.ts          value parsing/validation per column type
-src/lib/filters.ts         filter tree -> SQL
-src/lib/repo.ts            data access
+src/lib/filters.ts         filter tree -> Drizzle SQL
+src/lib/repo.ts            data access (Drizzle queries)
 src/lib/csv.ts             import validation, template, export
 src/lib/actions/           provider interface, mock provider, registry, runner
 src/app/api/               route handlers
@@ -116,5 +210,6 @@ src/app/ & src/components/ UI (grid, filter builder, views, import, actions, out
 
 ## Not included yet
 
-No user accounts or authentication: anyone who can reach the app can use every database. Add auth before
-exposing it beyond your machine. A column's type can't be changed after creation.
+No email verification, password reset or invitations for people without an account (they sign up first,
+then an owner adds them). The login limit is per server process. A column's type can't be changed after
+creation.

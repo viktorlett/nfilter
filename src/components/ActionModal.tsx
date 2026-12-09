@@ -1,17 +1,20 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, ErrorText, Input, Label, Modal, Select, Textarea, cx } from "./ui";
+import { Badge, Button, ErrorText, Input, Label, Modal, PillTab, PillTabs, Select, Textarea } from "./ui";
+import { useI18n } from "@/i18n/client";
 import { api } from "@/lib/client";
+import { formLinkValues, formPlaceholders, formsForRun } from "@/lib/forms";
 import { renderTemplate } from "@/lib/template";
+import { toast } from "./Toaster";
 import {
-  CHANNEL_LABELS,
   CHANNELS,
   RECIPIENT_TYPES,
   type ActionRun,
   type Channel,
   type Column,
   type DataRecord,
+  type MessageTemplate,
   type View,
 } from "@/lib/types";
 
@@ -25,8 +28,11 @@ type ActionModalProps = {
   view: View;
   columns: Column[];
   total: number;
+  totalCapped?: boolean;
   sample?: DataRecord;
   initialTab?: Tab;
+  /** A saved action to open, edit and send. */
+  draft?: ActionRun | null;
 };
 
 /** Mounted only while open, so each opening starts from a clean form. */
@@ -41,41 +47,40 @@ function ActionDialog({
   view,
   columns,
   total,
+  totalCapped,
   sample,
   initialTab = "email",
+  draft = null,
 }: ActionModalProps) {
-  const [tab, setTab] = useState<Tab>(initialTab);
+  const { t, n } = useI18n();
+  const [tab, setTab] = useState<Tab>(draft?.channel ?? initialTab);
   const [providers, setProviders] = useState<ProviderStatus | null>(null);
   useEffect(() => {
     api<ProviderStatus>("/api/providers").then(setProviders, () => {});
   }, []);
 
   return (
-    <Modal open={open} onClose={onClose} title={`Actions on “${view.name}”`} wide>
-      <p className="mb-4 text-sm text-neutral-500">
-        This view currently matches <strong className="text-neutral-800">{total.toLocaleString()}</strong> rows. Actions run on
-        the view&apos;s saved filter, at the moment you run them.
+    <Modal open={open} onClose={onClose} title={t("actions.title", { name: view.name })} wide>
+      <p className="mb-4 text-sm text-ink-muted">
+        {t("actions.matchesBefore")}{" "}
+        <strong className="text-ink">
+          {n(total)}
+          {totalCapped ? "+" : ""}
+        </strong>{" "}
+        {t("actions.matchesAfter")}
       </p>
-      <div className="mb-4 flex gap-1 border-b border-neutral-200">
-        {([...CHANNELS, "export"] as Tab[]).map((t) => (
-          <button
-            key={t}
-            type="button"
-            onClick={() => setTab(t)}
-            className={cx(
-              "-mb-px border-b-2 px-3 py-2 text-sm",
-              tab === t ? "border-neutral-900 font-medium text-neutral-900" : "border-transparent text-neutral-500 hover:text-neutral-800",
-            )}
-          >
-            {t === "export" ? "Export CSV" : `Send ${CHANNEL_LABELS[t]}`}
-          </button>
+      <PillTabs label={t("actions.title", { name: view.name })} className="mb-5 w-fit max-w-full">
+        {([...CHANNELS, "export"] as Tab[]).map((option) => (
+          <PillTab key={option} active={tab === option} onClick={() => setTab(option)}>
+            {option === "export" ? t("actions.exportTab") : t("actions.sendTab", { channel: t(`channels.${option}`) })}
+          </PillTab>
         ))}
-      </div>
+      </PillTabs>
       {tab === "export" ? (
         <div className="space-y-3">
-          <p className="text-sm text-neutral-600">Download every row of this view as CSV, with the database&apos;s column names as headers.</p>
+          <p className="text-sm text-ink-muted">{t("actions.exportHelp")}</p>
           <a href={`/api/databases/${databaseId}/export?viewId=${view.id}`}>
-            <Button variant="primary">Download CSV</Button>
+            <Button variant="primary">{t("actions.download")}</Button>
           </a>
         </div>
       ) : (
@@ -85,8 +90,10 @@ function ActionDialog({
           view={view}
           columns={columns}
           total={total}
+          totalCapped={totalCapped}
           sample={sample}
           provider={providers?.[tab]}
+          draft={draft?.channel === tab ? draft : null}
         />
       )}
     </Modal>
@@ -98,26 +105,151 @@ function SendForm({
   view,
   columns,
   total,
+  totalCapped,
   sample,
   provider,
+  draft,
 }: {
+  draft: ActionRun | null;
   channel: Channel;
   view: View;
   columns: Column[];
   total: number;
+  totalCapped?: boolean;
   sample?: DataRecord;
   provider?: { provider: string; ready: boolean; error: string | null };
 }) {
+  const { t } = useI18n();
+  const channelName = t(`channels.${channel}`);
   const recipients = useMemo(() => columns.filter((c) => RECIPIENT_TYPES[channel].includes(c.type)), [columns, channel]);
-  const [recipientKey, setRecipientKey] = useState(recipients[0]?.key ?? "");
-  const [subject, setSubject] = useState("");
-  const [body, setBody] = useState("");
-  const [dedupe, setDedupe] = useState(true);
+  const [recipientKey, setRecipientKey] = useState(draft?.config.recipientKey ?? recipients[0]?.key ?? "");
+  const [subject, setSubject] = useState(draft?.config.subject ?? "");
+  const [body, setBody] = useState(draft?.config.body ?? "");
+  const [dedupe, setDedupe] = useState(draft?.config.dedupe ?? true);
+  // The saved action being edited; Save updates it and Send sends it.
+  const [draftId, setDraftId] = useState<number | null>(draft?.id ?? null);
+  const [drafts, setDrafts] = useState<ActionRun[]>([]);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState<ActionRun | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const placeholders = useMemo(() => [...columns.map((c) => c.key), ...formPlaceholders(view.forms)], [columns, view.forms]);
+
+  // Templates: picking one fills subject and body; edits stay local until "Update template".
+  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
+  const [templateId, setTemplateId] = useState<number | null>(draft?.templateId ?? null);
+  const [saving, setSaving] = useState<null | { name: string; scope: "view" | "workspace"; formId: number | null }>(null);
+  // The action's name, shown in the outbox. Picking a template suggests its name until the user types one.
+  const [name, setName] = useState(draft?.name ?? "");
+  const [nameTyped, setNameTyped] = useState(!!draft);
+  const loadDrafts = useMemo(
+    () => () =>
+      api<ActionRun[]>(`/api/views/${view.id}/actions?status=draft`).then(
+        (list) => setDrafts(list.filter((d) => d.channel === channel)),
+        () => {},
+      ),
+    [view.id, channel],
+  );
+  useEffect(() => {
+    loadDrafts();
+  }, [loadDrafts]);
+
+  function openDraft(id: number | null) {
+    setDraftId(id);
+    const d = drafts.find((x) => x.id === id);
+    setName(d?.name ?? "");
+    setNameTyped(!!d);
+    setTemplateId(d?.templateId ?? null);
+    setRecipientKey(d?.config.recipientKey ?? recipients[0]?.key ?? "");
+    setSubject(d?.config.subject ?? "");
+    setBody(d?.config.body ?? "");
+    setDedupe(d?.config.dedupe ?? true);
+  }
+
+  const payload = () => ({ name: name.trim(), templateId, channel, recipientKey, subject: channel === "email" ? subject : undefined, body, dedupe });
+
+  /** Save: keeps the action to send later; nothing is sent. */
+  async function saveDraft() {
+    setSavingDraft(true);
+    setError("");
+    try {
+      const saved = draftId
+        ? await api<ActionRun>(`/api/runs/${draftId}`, { method: "PATCH", json: payload() })
+        : await api<ActionRun>(`/api/views/${view.id}/actions?save=1`, { method: "POST", json: payload() });
+      setDraftId(saved.id);
+      toast(t("actions.savedDraft", { name: saved.name }), "success");
+      await loadDrafts();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSavingDraft(false);
+    }
+  }
+  const loadTemplates = useMemo(
+    () => () =>
+      api<MessageTemplate[]>(`/api/templates?viewId=${view.id}`).then(
+        (list) => setTemplates(list.filter((x) => x.channel === channel)),
+        () => {},
+      ),
+    [view.id, channel],
+  );
+  useEffect(() => {
+    loadTemplates();
+  }, [loadTemplates]);
+  const picked = templates.find((x) => x.id === templateId) ?? null;
+  const changed = !!picked && (picked.body !== body || (channel === "email" && (picked.subject ?? "") !== subject));
+  // {{form_link}} in the preview points to the template's form, as it will in the send.
+  const sampleValues = useMemo(
+    () => (sample ? { ...sample.data, ...formLinkValues(formsForRun(view.forms, picked?.formId ?? null), sample.data) } : null),
+    [sample, view.forms, picked],
+  );
+
+  function pickTemplate(id: number | null) {
+    setTemplateId(id);
+    const tpl = templates.find((x) => x.id === id);
+    if (!nameTyped) setName(tpl?.name ?? "");
+    if (!tpl) return;
+    setSubject(tpl.subject ?? "");
+    setBody(tpl.body);
+  }
+
+  async function saveTemplate() {
+    if (!saving) return;
+    setError("");
+    try {
+      const created = await api<MessageTemplate>("/api/templates", {
+        method: "POST",
+        json: {
+          name: saving.name.trim(),
+          channel,
+          subject: channel === "email" ? subject : null,
+          body,
+          viewId: saving.scope === "view" ? view.id : null,
+          formId: saving.scope === "view" ? saving.formId : null,
+        },
+      });
+      toast(t("templates.saved", { name: created.name }), "success");
+      setSaving(null);
+      await loadTemplates();
+      setTemplateId(created.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function updateTemplate() {
+    if (!picked) return;
+    setError("");
+    try {
+      await api(`/api/templates/${picked.id}`, { method: "PATCH", json: { subject: channel === "email" ? subject : null, body } });
+      toast(t("templates.updated", { name: picked.name }), "success");
+      await loadTemplates();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
 
   const insert = (key: string) => {
     const el = bodyRef.current;
@@ -135,10 +267,11 @@ function SendForm({
     setRunning(true);
     setError("");
     try {
-      const run = await api<ActionRun>(`/api/views/${view.id}/actions`, {
-        method: "POST",
-        json: { channel, recipientKey, subject: channel === "email" ? subject : undefined, body, dedupe },
-      });
+      // A saved action is updated with what is on screen, then sent; otherwise the action is sent at once.
+      if (draftId) await api(`/api/runs/${draftId}`, { method: "PATCH", json: payload() });
+      const run = draftId
+        ? await api<ActionRun>(`/api/runs/${draftId}/send`, { method: "POST" })
+        : await api<ActionRun>(`/api/views/${view.id}/actions`, { method: "POST", json: payload() });
       setResult(run);
     } catch (e) {
       setError((e as Error).message);
@@ -151,25 +284,34 @@ function SendForm({
   if (!recipients.length) {
     return (
       <ErrorText>
-        This database has no {RECIPIENT_TYPES[channel].join(" or ")} column, so there is no one to send {CHANNEL_LABELS[channel]} to. Add one
-        under Columns.
+        {t("actions.noRecipientColumn", {
+          types: RECIPIENT_TYPES[channel].map((type) => t(`columnTypes.${type}`)).join(` ${t("common.or")} `),
+          channel: channelName,
+        })}
       </ErrorText>
     );
   }
 
   if (result) {
+    const finished = result.status === "completed" || result.status === "failed";
     return (
       <div className="space-y-3">
         <p className="text-sm">
-          {CHANNEL_LABELS[channel]} run finished via <Badge>{result.provider}</Badge>
+          {finished
+            ? t("actions.runFinished", { channel: channelName, status: t(`runStatus.${result.status}`) })
+            : t("actions.runInProgress", { channel: channelName })}{" "}
+          {t("actions.via")} 
+          <Badge>{result.provider}</Badge>
         </p>
+        <RunPoller run={result} onUpdate={setResult} />
         <div className="flex gap-2 text-sm">
-          <Badge tone="green">{result.sent} sent</Badge>
-          <Badge tone="red">{result.failed} failed</Badge>
-          <Badge tone="amber">{result.skipped} skipped</Badge>
+          <Badge tone="green">{t("counts.sent", { count: result.sent })}</Badge>
+          <Badge tone="red">{t("counts.failed", { count: result.failed })}</Badge>
+          <Badge tone="amber">{t("counts.skipped", { count: result.skipped })}</Badge>
+          {!finished && <Badge tone="blue">{t(`runStatus.${result.status}`)}</Badge>}
         </div>
-        <Link href={`/outbox/${result.id}`} className="text-sm text-blue-700 underline">
-          See every message in the outbox
+        <Link href={`/outbox/${result.id}`} className="text-sm text-accent-strong underline">
+          {t("actions.seeOutbox")}
         </Link>
       </div>
     );
@@ -178,15 +320,102 @@ function SendForm({
   return (
     <div className="space-y-4">
       {provider && (
-        <p className="text-xs text-neutral-500">
-          Provider: <Badge tone={provider.provider === "mock" ? "amber" : "green"}>{provider.provider}</Badge>
-          {provider.provider === "mock" && " (nothing is really sent; messages are logged and stored in the outbox)"}
-          {provider.error && <span className="ml-1 text-red-600">{provider.error}</span>}
+        <p className="text-xs text-ink-muted">
+          {t("actions.provider")} <Badge tone={provider.provider === "mock" ? "amber" : "green"}>{provider.provider}</Badge>
+          {provider.provider === "mock" && ` ${t("actions.mockNote")}`}
+          {provider.error && <span className="ml-1 text-rose-600">{provider.error}</span>}
         </p>
       )}
+      {drafts.length > 0 && (
+        <label className="block">
+          <Label>{t("actions.savedActions")}</Label>
+          <Select className="w-full" value={draftId ?? ""} onChange={(e) => openDraft(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">{t("actions.newAction")}</option>
+            {drafts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+      )}
+      <label className="block">
+        <Label hint={t("actions.nameHint")}>{t("actions.name")}</Label>
+        <Input
+          className="w-full"
+          maxLength={191}
+          value={name}
+          placeholder={t("actions.namePlaceholder")}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNameTyped(e.target.value.trim() !== "");
+          }}
+        />
+      </label>
+      <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-surface-muted p-3">
+        <label className="block min-w-48 flex-1">
+          <Label>{t("templates.use")}</Label>
+          <Select className="w-full" value={templateId ?? ""} onChange={(e) => pickTemplate(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">{templates.length ? t("templates.none") : t("templates.noneSaved")}</option>
+            {templates.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+                {x.viewId ? ` · ${t("templates.thisView")}` : ""}
+                {x.formName ? ` · ${t("templates.withForm", { form: x.formName })}` : ""}
+              </option>
+            ))}
+          </Select>
+        </label>
+        {changed && (
+          <Button size="sm" onClick={updateTemplate}>
+            {t("templates.update", { name: picked!.name })}
+          </Button>
+        )}
+        {saving ? (
+          <div className="flex flex-wrap items-end gap-2">
+            <Input
+              autoFocus
+              className="h-9 w-44"
+              aria-label={t("templates.name")}
+              placeholder={t("templates.name")}
+              value={saving.name}
+              onChange={(e) => setSaving({ ...saving, name: e.target.value })}
+            />
+            <Select className="h-9" aria-label={t("templates.scope")} value={saving.scope} onChange={(e) => setSaving({ ...saving, scope: e.target.value as "view" | "workspace" })}>
+              <option value="view">{t("templates.scopeView", { view: view.name })}</option>
+              <option value="workspace">{t("templates.scopeWorkspace")}</option>
+            </Select>
+            {saving.scope === "view" && view.forms.length > 0 && (
+              <Select
+                className="h-9"
+                aria-label={t("templates.form")}
+                value={saving.formId ?? ""}
+                onChange={(e) => setSaving({ ...saving, formId: e.target.value ? Number(e.target.value) : null })}
+              >
+                <option value="">{t("templates.noForm")}</option>
+                {view.forms.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {t("templates.withForm", { form: f.name })}
+                  </option>
+                ))}
+              </Select>
+            )}
+            <Button size="sm" variant="primary" disabled={!saving.name.trim() || !body.trim()} onClick={saveTemplate}>
+              {t("common.save")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setSaving(null)}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        ) : (
+          <Button size="sm" variant="ghost" disabled={!body.trim()} onClick={() => setSaving({ name: "", scope: "view", formId: view.forms[0]?.id ?? null })}>
+            {t("templates.saveAs")}
+          </Button>
+        )}
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
-          <Label>Send to column</Label>
+          <Label>{t("actions.sendTo")}</Label>
           <Select className="w-full" value={recipientKey} onChange={(e) => setRecipientKey(e.target.value)}>
             {recipients.map((c) => (
               <option key={c.key} value={c.key}>
@@ -195,61 +424,90 @@ function SendForm({
             ))}
           </Select>
         </label>
-        <label className="flex items-end gap-2 pb-2 text-sm text-neutral-600">
+        <label className="flex items-end gap-2 pb-2 text-sm text-ink-muted">
           <input type="checkbox" checked={dedupe} onChange={(e) => setDedupe(e.target.checked)} />
-          Send once per recipient (skip duplicates)
+          {t("actions.dedupe")}
         </label>
       </div>
       {channel === "email" && (
         <label className="block">
-          <Label>Subject</Label>
-          <Input className="w-full" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Hello {{name}}" />
+          <Label>{t("actions.subject")}</Label>
+          <Input className="w-full" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t("actions.subjectPlaceholder")} />
         </label>
       )}
       <label className="block">
-        <Label hint="use {{column_key}} to insert a row's value">Message</Label>
+        <Label hint={t("actions.messageHint")}>{t("actions.message")}</Label>
         <Textarea ref={bodyRef} className="w-full font-mono text-xs" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
       </label>
       <div className="flex flex-wrap gap-1">
-        {columns.map((c) => (
+        {placeholders.map((key) => (
           <button
-            key={c.key}
+            key={key}
             type="button"
-            className="rounded border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 font-mono text-[11px] text-neutral-600 hover:bg-neutral-100"
-            onClick={() => insert(c.key)}
+            className={
+              key.startsWith("form_link")
+                ? "rounded border border-accent/30 bg-accent-soft px-1.5 py-0.5 font-mono text-[11px] text-accent-strong"
+                : "rounded border border-line bg-surface-muted px-1.5 py-0.5 font-mono text-[11px] text-ink-muted hover:bg-surface-muted"
+            }
+            onClick={() => insert(key)}
           >
-            {`{{${c.key}}}`}
+            {`{{${key}}}`}
           </button>
         ))}
       </div>
-      {sample && body && (
-        <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 text-sm">
-          <p className="mb-1 text-xs font-medium text-neutral-500">
-            Preview for {String(sample.data[recipientKey] ?? "(no recipient)")}
+      {sample && sampleValues && body && (
+        <div className="rounded-2xl border border-line bg-surface-muted p-3 text-sm">
+          <p className="mb-1 text-xs font-medium text-ink-muted">
+            {t("actions.previewFor", { recipient: String(sample.data[recipientKey] ?? t("actions.noRecipient")) })}
           </p>
-          {channel === "email" && <p className="font-medium">{renderTemplate(subject, sample.data)}</p>}
-          <p className="whitespace-pre-wrap">{renderTemplate(body, sample.data)}</p>
+          {channel === "email" && <p className="font-medium">{renderTemplate(subject, sampleValues)}</p>}
+          <p className="whitespace-pre-wrap break-words">{renderTemplate(body, sampleValues)}</p>
         </div>
       )}
       <ErrorText>{error}</ErrorText>
       <div className="flex justify-end gap-2">
         {confirming ? (
           <>
-            <Button onClick={() => setConfirming(false)}>Back</Button>
+            <Button onClick={() => setConfirming(false)}>{t("common.back")}</Button>
             <Button variant="danger" onClick={send} disabled={running}>
-              {running ? "Sending…" : `Yes, send to up to ${total.toLocaleString()} rows`}
+              {running
+                ? t("actions.starting")
+                : totalCapped
+                  ? t("actions.confirmCapped", { count: total })
+                  : t("actions.confirm", { count: total })}
             </Button>
           </>
         ) : (
-          <Button
-            variant="primary"
-            disabled={!body.trim() || (channel === "email" && !subject.trim()) || total === 0 || provider?.ready === false}
-            onClick={() => setConfirming(true)}
-          >
-            Send {CHANNEL_LABELS[channel]}…
-          </Button>
+          <>
+            <span className="mr-auto self-center text-xs text-ink-muted">{t("actions.saveHint")}</span>
+            <Button disabled={savingDraft || !name.trim() || !body.trim() || !recipientKey} onClick={saveDraft}>
+              {savingDraft ? t("common.saving") : draftId ? t("actions.saveChanges") : t("common.save")}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!name.trim() || !body.trim() || (channel === "email" && !subject.trim()) || total === 0 || provider?.ready === false}
+              onClick={() => setConfirming(true)}
+            >
+              {t("actions.send", { channel: channelName })}
+            </Button>
+          </>
         )}
       </div>
     </div>
   );
+}
+
+/** Refreshes a run that is still queued or running in the background until it finishes. */
+function RunPoller({ run, onUpdate }: { run: ActionRun; onUpdate: (r: ActionRun) => void }) {
+  const active = run.status === "queued" || run.status === "running";
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(async () => {
+      try {
+        onUpdate((await api<{ run: ActionRun }>(`/api/runs/${run.id}`)).run);
+      } catch {}
+    }, 1500);
+    return () => clearInterval(timer);
+  }, [active, run.id, onUpdate]);
+  return null;
 }

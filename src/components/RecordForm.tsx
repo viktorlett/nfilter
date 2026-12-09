@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Button, ErrorText, Input, Label, Modal, Select } from "./ui";
 import { api, ApiError } from "@/lib/client";
+import { useI18n } from "@/i18n/client";
 import type { Column } from "@/lib/types";
 
 export function NewRecordModal({
@@ -17,6 +18,7 @@ export function NewRecordModal({
   columns: Column[];
   onCreated: () => void;
 }) {
+  const { t } = useI18n();
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
@@ -44,12 +46,12 @@ export function NewRecordModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New row"
+      title={t("record.title")}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button variant="primary" onClick={save} disabled={saving}>
-            {saving ? "Saving…" : "Add row"}
+            {saving ? t("common.saving") : t("record.add")}
           </Button>
         </>
       }
@@ -57,7 +59,7 @@ export function NewRecordModal({
       <div className="space-y-3">
         {columns.map((c) => (
           <label key={c.key} className="block">
-            <Label hint={c.required ? "required" : undefined}>{c.name}</Label>
+            <Label hint={c.required ? t("common.required") : undefined}>{c.name}</Label>
             {c.type === "boolean" ? (
               <input
                 type="checkbox"
@@ -79,7 +81,7 @@ export function NewRecordModal({
                 onChange={(e) => setValues({ ...values, [c.key]: e.target.value })}
               />
             )}
-            {errors[c.key] && <span className="mt-1 block text-xs text-red-600">{errors[c.key]}</span>}
+            {errors[c.key] && <span className="mt-1 block text-xs font-medium text-rose-600">{errors[c.key]}</span>}
           </label>
         ))}
         <ErrorText>{error && !Object.keys(errors).length ? error : ""}</ErrorText>

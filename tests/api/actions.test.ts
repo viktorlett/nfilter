@@ -4,8 +4,14 @@ import * as actions from "@/app/api/views/[viewId]/actions/route";
 import * as view from "@/app/api/views/[viewId]/route";
 import * as runs from "@/app/api/runs/route";
 import * as run from "@/app/api/runs/[runId]/route";
+import * as query from "@/app/api/databases/[id]/records/query/route";
 import * as providers from "@/app/api/providers/route";
 import { mockProvider } from "@/lib/actions/providers/mock";
+import { INLINE_LIMIT, runActionJob } from "@/lib/actions/runner";
+import { db } from "@/lib/db";
+import { actionMessages } from "@/db/schema";
+import { insertRecords } from "@/lib/repo";
+import { runPendingJobs } from "@/lib/worker";
 import { and, call, cond } from "../helpers/http";
 import { seedCustomers } from "../helpers/db";
 
@@ -102,7 +108,7 @@ describe("POST /api/views/:viewId/actions", () => {
 });
 
 describe("outbox", () => {
-  it("lists runs newest first, filters by view, and keeps runs after the view is deleted", async () => {
+  it("lists runs newest first, filters by view, and deletes them with the view", async () => {
     const { id, viewId } = await seedView();
     await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL });
     await call(actions.POST, { method: "POST", params: { viewId }, json: { channel: "sms", recipientKey: "phone", body: "hi" } });
@@ -112,13 +118,11 @@ describe("outbox", () => {
     expect((await call(actions.GET, { params: { viewId } })).data).toHaveLength(2);
 
     await call(view.DELETE, { method: "DELETE", params: { viewId } });
-    const after = await call(runs.GET);
-    expect(after.data).toHaveLength(2);
-    expect(after.data[0]).toMatchObject({ viewId: null, viewName: null, databaseName: "Customers" });
+    expect((await call(runs.GET)).data).toEqual([]);
   });
 
-  it("returns 400 for an unknown run", async () => {
-    expect((await call(run.GET, { params: { runId: 12345 } })).status).toBe(400);
+  it("returns 404 for an unknown run", async () => {
+    expect((await call(run.GET, { params: { runId: 12345 } })).status).toBe(404);
   });
 });
 
@@ -130,5 +134,72 @@ describe("GET /api/providers", () => {
       sms: { provider: "mock", ready: true, error: null },
       whatsapp: { provider: "mock", ready: true, error: null },
     });
+  });
+});
+
+describe("large runs", () => {
+  async function bigView() {
+    const { id, viewId } = await seedView(and(cond("plan", "equals", "Free")));
+    await insertRecords(
+      id,
+      Array.from({ length: INLINE_LIMIT + 50 }, (_, i) => ({ full_name: `Bulk ${i}`, email: `bulk${i}@example.com`, plan: "Free" })),
+    );
+    return { id, viewId };
+  }
+  const EMAIL_RUN = { channel: "email", recipientKey: "email", subject: "Hi {{full_name}}", body: "Hello", dedupe: true };
+
+  it("queues a run bigger than the inline limit and finishes it in the background", async () => {
+    const { viewId } = await bigView();
+    const send = vi.spyOn(mockProvider, "send");
+    const started = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL_RUN });
+    expect(started.status).toBe(201);
+    expect(started.data).toMatchObject({ status: "queued", total: 0 });
+    expect(send).not.toHaveBeenCalled();
+
+    expect(await runPendingJobs()).toBe(1);
+    const done = await call(run.GET, { params: { runId: started.data.id } });
+    // 551 Free rows: 1 seeded (Binh, bin@) + 550 bulk
+    expect(done.data.run).toMatchObject({ status: "completed", total: INLINE_LIMIT + 51, sent: INLINE_LIMIT + 51 });
+    expect(done.data.run.finishedAt).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(INLINE_LIMIT + 51);
+  });
+
+  it("runs a small view inline, so the response already has the result", async () => {
+    const { viewId } = await seedView();
+    const res = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL });
+    expect(res.data.status).toBe("completed");
+    expect(await runPendingJobs()).toBe(0);
+  });
+
+  it("uses the filter the view had when the run started", async () => {
+    const { viewId } = await bigView();
+    const started = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL_RUN });
+    await call(view.PATCH, { method: "PATCH", params: { viewId }, json: { filter: and(cond("plan", "equals", "Enterprise")) } });
+    await runPendingJobs();
+    expect((await call(run.GET, { params: { runId: started.data.id } })).data.run.total).toBe(INLINE_LIMIT + 51);
+  });
+
+  it("resumes after a crash: rows a previous attempt already saved are not messaged again", async () => {
+    const { viewId } = await bigView();
+    const started = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL_RUN });
+    const runId = started.data.id;
+    const all = await call(query.POST, { method: "POST", params: { id: started.data.databaseId }, json: { filter: and(cond("plan", "equals", "Free")), pageSize: 500 } });
+    const done = all.data.records.slice(0, 100);
+    await db().insert(actionMessages).values(
+      done.map((r: { id: number; data: { email: string } }) => ({ runId, recordId: r.id, recipient: r.data.email, status: "sent" as const, body: "Hello" })),
+    );
+    const send = vi.spyOn(mockProvider, "send");
+    await runPendingJobs();
+    expect(send).toHaveBeenCalledTimes(INLINE_LIMIT + 51 - 100);
+    const final = (await call(run.GET, { params: { runId } })).data.run;
+    expect(final).toMatchObject({ status: "completed", total: INLINE_LIMIT + 51, sent: INLINE_LIMIT + 51 });
+  });
+
+  it("marks the run failed when the last attempt fails", async () => {
+    const { viewId } = await bigView();
+    const started = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL_RUN });
+    vi.stubEnv("EMAIL_PROVIDER", "gone"); // provider disappears before the worker picks the job up
+    await expect(runActionJob(started.data.id, { attempts: 3, maxAttempts: 3 })).rejects.toThrow();
+    expect((await call(run.GET, { params: { runId: started.data.id } })).data.run.status).toBe("failed");
   });
 });

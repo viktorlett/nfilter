@@ -3,10 +3,10 @@ import { parseCsvForDatabase, recordsToCsvChunk, templateCsv } from "@/lib/csv";
 import type { Column } from "@/lib/types";
 
 const COLUMNS: Column[] = [
-  { id: 1, databaseId: 1, name: "Full name", key: "full_name", type: "text", required: true, options: [], position: 0 },
-  { id: 2, databaseId: 1, name: "Email", key: "email", type: "email", required: false, options: [], position: 1 },
-  { id: 3, databaseId: 1, name: "Plan", key: "plan", type: "select", required: false, options: ["Free", "Pro"], position: 2 },
-  { id: 4, databaseId: 1, name: "Active", key: "active", type: "boolean", required: false, options: [], position: 3 },
+  { id: 1, databaseId: 1, name: "Full name", key: "full_name", type: "text", required: true, options: [], position: 0, indexStatus: "none", indexError: null },
+  { id: 2, databaseId: 1, name: "Email", key: "email", type: "email", required: false, options: [], position: 1, indexStatus: "none", indexError: null },
+  { id: 3, databaseId: 1, name: "Plan", key: "plan", type: "select", required: false, options: ["Free", "Pro"], position: 2, indexStatus: "none", indexError: null },
+  { id: 4, databaseId: 1, name: "Active", key: "active", type: "boolean", required: false, options: [], position: 3, indexStatus: "none", indexError: null },
 ];
 
 describe("parseCsvForDatabase", () => {
@@ -26,14 +26,27 @@ describe("parseCsvForDatabase", () => {
     expect(parseCsvForDatabase("full_name,email\nAn,a@b.co", COLUMNS).ok).toBe(true);
   });
 
-  it("rejects unknown and duplicate headers and missing required columns", () => {
+  it("rejects repeated headers and missing required columns, on line 1", () => {
     const r = parseCsvForDatabase("Email,Nickname,email\na@b.co,x,a@b.co", COLUMNS);
     expect(r.ok).toBe(false);
     expect(r.rows).toEqual([]);
-    const messages = r.issues.map((i) => i.message);
-    expect(messages).toContain('Header "Nickname" (column 2) is not defined in this database');
-    expect(messages).toContain('Column "Email" appears more than once');
-    expect(messages).toContain('Required column "Full name" is missing');
+    expect(r.issues).toEqual([
+      { row: 1, column: "Email", message: 'Headers "Email", "email" all match column "Email". Keep only one' },
+      { row: 1, column: "Full name", message: 'Required column missing from the file: "Full name"' },
+    ]);
+  });
+
+  it("ignores columns that aren't in the database and reports the matching", () => {
+    const r = parseCsvForDatabase("Nickname,full-name,E-MAIL\nx,An,a@b.co", COLUMNS);
+    expect(r.issues).toEqual([]);
+    expect(r.rows).toEqual([{ full_name: "An", email: "a@b.co", plan: null, active: false }]);
+    expect(r.ignored).toEqual(["Nickname"]);
+    expect(r.columns).toEqual([
+      { key: "full_name", name: "Full name", header: "full-name" },
+      { key: "email", name: "Email", header: "E-MAIL" },
+      { key: "plan", name: "Plan", header: null },
+      { key: "active", name: "Active", header: null },
+    ]);
   });
 
   it("reports every invalid cell with its line number and imports nothing", () => {
@@ -45,6 +58,44 @@ describe("parseCsvForDatabase", () => {
       { row: 3, column: "Full name", message: "Full name is required" },
       { row: 3, column: "Plan", message: 'Plan "Gold" is not one of: Free, Pro' },
     ]);
+  });
+
+  it("separates valid rows from invalid ones, keeping each bad row's line, cells and reasons", () => {
+    const r = parseCsvForDatabase("Full name,Email,Plan\nAn,a@b.co,Pro\nBinh,bad,Gold\nChi,c@d.co,Free\n,x@y.co,\n", COLUMNS);
+    expect(r.ok).toBe(false);
+    expect(r.fileOk).toBe(true);
+    expect(r.rows).toEqual([]); // a strict import gets nothing
+    expect(r.validRows.map((x) => x.full_name)).toEqual(["An", "Chi"]);
+    expect(r.invalidRows).toEqual([
+      {
+        line: 3,
+        cells: ["Binh", "bad", "Gold"],
+        errors: [
+          { column: "Email", message: 'Email "bad" is not a valid email' },
+          { column: "Plan", message: 'Plan "Gold" is not one of: Free, Pro' },
+        ],
+      },
+      { line: 5, cells: ["", "x@y.co", ""], errors: [{ column: "Full name", message: "Full name is required" }] },
+    ]);
+    expect(r.header).toEqual(["Full name", "Email", "Plan"]);
+  });
+
+  it("ignores blank lines, counting them in line numbers but not in rows", () => {
+    const r = parseCsvForDatabase("\nFull name,Email\n\nAn,a@b.co\n  ,  \nBinh,bad\n\n", COLUMNS);
+    expect(r.totalRows).toBe(2);
+    expect(r.validRows).toHaveLength(1);
+    expect(r.invalidRows.map((x) => x.line)).toEqual([6]);
+    expect(r.issues).toEqual([{ row: 6, column: "Email", message: 'Email "bad" is not a valid email' }]);
+  });
+
+  it("marks problems with the file itself so nothing can be imported, not even valid rows", () => {
+    const missing = parseCsvForDatabase("Email\na@b.co\n", COLUMNS);
+    expect(missing.fileOk).toBe(false);
+    expect(missing.validRows).toEqual([]);
+    const broken = parseCsvForDatabase('Full name,Email\n"An,a@b.co\n', COLUMNS);
+    expect(broken.fileOk).toBe(false);
+    expect(broken.issues[0].message).toMatch(/CSV format error/);
+    expect(parseCsvForDatabase("", COLUMNS).fileOk).toBe(false);
   });
 
   it("flags rows with the wrong number of values", () => {

@@ -1,9 +1,10 @@
 import { Suspense } from "react";
+import { LoadingText } from "@/components/ui";
 import { RunScreen } from "./RunScreen";
 
 export default function RunPage() {
   return (
-    <Suspense fallback={<p className="text-sm text-neutral-500">Loading…</p>}>
+    <Suspense fallback={<LoadingText />}>
       <RunScreen />
     </Suspense>
   );
