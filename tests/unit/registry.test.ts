@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getProvider, providerNameFor, providerStatus } from "@/lib/actions/registry";
 import { mockProvider } from "@/lib/actions/providers/mock";
+import { smtpProvider } from "@/lib/actions/providers/smtp";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -11,6 +12,19 @@ describe("provider registry", () => {
     vi.stubEnv("EMAIL_PROVIDER", "");
     expect(providerNameFor("email")).toBe("mock");
     expect(getProvider("sms")).toBe(mockProvider);
+  });
+
+  it("selects SMTP for email, and only when it is configured", () => {
+    vi.stubEnv("EMAIL_PROVIDER", "smtp");
+    vi.stubEnv("SMTP_HOST", "");
+    vi.stubEnv("SMTP_FROM", "");
+    expect(() => getProvider("email")).toThrow(/Provider "smtp" is not configured: set SMTP_HOST and SMTP_FROM/);
+    expect(providerStatus().email).toMatchObject({ provider: "smtp", ready: false });
+    vi.stubEnv("SMTP_HOST", "smtp.example.com");
+    vi.stubEnv("SMTP_FROM", "news@example.com");
+    expect(getProvider("email")).toBe(smtpProvider);
+    vi.stubEnv("SMS_PROVIDER", "smtp");
+    expect(() => getProvider("sms")).toThrow(/can't send sms/);
   });
 
   it("reports an unregistered provider as not ready", () => {

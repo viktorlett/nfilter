@@ -3,9 +3,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { IconChevronLeft } from "@/components/icons";
+import { RichTextView } from "@/components/RichTextEditor";
 import { Button, Card, Chip, ErrorText, PageHeader, ProgressBar, Spinner } from "@/components/ui";
 import { RUN_STATUS_TONE } from "@/lib/appearance";
 import { api } from "@/lib/client";
+import { isHtml } from "@/lib/rich-text";
 import { useI18n } from "@/i18n/client";
 import type { ActionMessage, ActionRun } from "@/lib/types";
 
@@ -87,7 +89,9 @@ export function RunScreen() {
                   <Chip tone={tone[m.status]}>{t(`messageStatus.${m.status}`)}</Chip>
                 </td>
                 {run.channel === "email" && <td className="border-b border-line/70 px-3 py-3">{m.subject}</td>}
-                <td className="max-w-md whitespace-pre-wrap border-b border-line/70 px-3 py-3">{m.body}</td>
+                <td className="max-w-md whitespace-pre-wrap border-b border-line/70 px-3 py-3">
+                  {run.channel === "email" && isHtml(m.body) ? <RichTextView html={m.body ?? ""} className="whitespace-normal" /> : m.body}
+                </td>
                 <td className="border-b border-line/70 px-5 py-3 text-xs text-ink-muted">{m.error ?? m.providerMessageId}</td>
               </tr>
             ))}

@@ -1,11 +1,13 @@
 import "server-only";
 import type { Channel } from "../types";
 import { mockProvider } from "./providers/mock";
+import { smtpProvider } from "./providers/smtp";
 import type { MessageProvider } from "./providers/types";
 
 /** All available providers by name. Add real providers here. */
 const PROVIDERS: Record<string, MessageProvider> = {
   [mockProvider.name]: mockProvider,
+  [smtpProvider.name]: smtpProvider,
 };
 
 const ENV_VAR: Record<Channel, string> = {

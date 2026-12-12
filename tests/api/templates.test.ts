@@ -42,7 +42,7 @@ describe("message templates", () => {
   it("validates subject, size, names per scope and placeholders of a view template", async () => {
     const { viewId } = await setup();
     expect((await create({ subject: "" })).status).toBe(400); // email needs a subject
-    expect((await create({ body: "x".repeat(10_001) })).status).toBe(400);
+    expect((await create({ body: "x".repeat(20_001) })).status).toBe(400);
     expect((await create({ name: "" })).status).toBe(400);
     await create({});
     expect((await create({ name: "welcome" })).data.error).toMatch(/already exists in this workspace/);
@@ -53,6 +53,18 @@ describe("message templates", () => {
     expect(bad.data.error).toBe("Unknown placeholder(s): {{nope}}, {{form_link}}");
     // Workspace templates can't be checked until they are used on a view.
     expect((await create({ name: "Loose", body: "{{nope}}" })).status).toBe(201);
+  });
+
+  it("stores rich-text email bodies sanitized and refuses empty ones", async () => {
+    await setup();
+    const res = await create({ body: `<p onclick="x()">Hello <em>{{full_name}}</em></p><script>alert(1)</script>` });
+    expect(res.status).toBe(201);
+    expect(res.data.body).toBe("<p>Hello <em>{{full_name}}</em></p>");
+    const upd = await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: res.data.id }, json: { body: `<p><a href="javascript:x">Go</a></p>` } });
+    expect(upd.data.body).toBe(`<p><a target="_blank" rel="noopener noreferrer">Go</a></p>`);
+    expect((await create({ name: "Empty", body: "<p></p>" })).data.error).toBe("Message is required");
+    const empty = await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: res.data.id }, json: { body: "<p><br></p>" } });
+    expect(empty.status).toBe(400);
   });
 
   it("accepts view columns and form links in a view template", async () => {

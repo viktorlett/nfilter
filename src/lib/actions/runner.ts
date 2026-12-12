@@ -6,6 +6,7 @@ import { badRequest, conflict } from "../errors";
 import { enqueue, type Job } from "../jobs";
 import { getColumns, getView, iterateRecords, queryRecords } from "../repo";
 import { formLinkValues, formPlaceholders, formsForRun } from "../forms";
+import { htmlToText, isBlank, isHtml, renderHtmlTemplate, sanitizeEmailHtml } from "../rich-text";
 import { renderTemplate, unknownPlaceholders } from "../template";
 import { getTemplate } from "../templates";
 import type { ActionConfig, ActionMessage, ActionRun, Channel, RunStatus, View } from "../types";
@@ -18,6 +19,12 @@ import { getProvider } from "./registry";
 export const MAX_RECIPIENTS = 100_000;
 /** Runs up to this many rows are sent inside the request; bigger ones go to the background worker. */
 export const INLINE_LIMIT = 500;
+
+/** ACTIONS_INLINE_LIMIT overrides INLINE_LIMIT; 0 sends every run through the background worker. */
+export function inlineLimit(value = process.env.ACTIONS_INLINE_LIMIT): number {
+  const n = Number(value?.trim() || NaN);
+  return Number.isInteger(n) && n >= 0 ? n : INLINE_LIMIT;
+}
 
 const CHANNEL_NAMES: Record<Channel, string> = { email: "Email", sms: "SMS", whatsapp: "WhatsApp" };
 
@@ -36,7 +43,10 @@ type Actor = { workspaceId: number; userId: number | null };
  */
 async function resolveAction(viewId: number, input: ActionInput, actor: Actor, send: boolean) {
   const { name: rawName, templateId = null, channel, recipientKey, subject, body, dedupe } = input;
-  let config: ActionConfig = { channel, recipientKey, ...(subject !== undefined ? { subject } : {}), body, dedupe };
+  // A rich-text email body is kept sanitized; SMS and WhatsApp stay plain text.
+  const cleanBody = channel === "email" && isHtml(body) ? sanitizeEmailHtml(body) : body;
+  if (isBlank(cleanBody)) throw badRequest("Message is required");
+  let config: ActionConfig = { channel, recipientKey, ...(subject !== undefined ? { subject } : {}), body: cleanBody, dedupe };
   const view = await getView(viewId);
   // The template must be the workspace's, usable on this view and for this channel.
   const template = templateId ? await getTemplate(actor.workspaceId, templateId) : null;
@@ -54,7 +64,7 @@ async function resolveAction(viewId: number, input: ActionInput, actor: Actor, s
     if (channel === "email" && !subject?.trim()) throw badRequest("Email subject is required");
     // Columns of the database and the view, plus {{form_link}} / {{form_link:<key>}} for the view's forms.
     const known = [...columns.map((c) => c.key), ...formPlaceholders(view.forms)];
-    const unknown = unknownPlaceholders(known, body, subject);
+    const unknown = unknownPlaceholders(known, cleanBody, subject);
     if (unknown.length) throw badRequest(`Unknown placeholder(s): ${unknown.map((k) => `{{${k}}}`).join(", ")}`);
     // Snapshot the forms, so form links don't change if a form is edited during or after the send.
     config = { ...config, forms: formsForRun(view.forms, template?.formId ?? null) };
@@ -73,7 +83,8 @@ function providerFor(channel: Channel) {
 /** Sends a started run: small ones before this returns, large ones through the background worker. */
 async function launch(runId: number, view: View) {
   const { total, totalCapped } = await queryRecords(view.databaseId, { filter: view.filter, sorts: view.sorts, pageSize: 1, viewId: view.id, limit: view.rowLimit });
-  if (total !== null && total <= INLINE_LIMIT && !totalCapped) {
+  const limit = inlineLimit();
+  if (limit > 0 && total !== null && total <= limit && !totalCapped) {
     await runActionJob(runId);
   } else {
     await enqueue("action.run", { runId }, { maxAttempts: 3 });
@@ -242,7 +253,9 @@ export async function runActionJob(runId: number, job?: Pick<Job, "attempts" | "
         const to = formatValue(record.data[config.recipientKey]).trim();
         const values = { ...record.data, ...formLinkValues(config.forms ?? [], record.data) };
         const subject = config.channel === "email" ? renderTemplate(config.subject ?? "", values) : null;
-        const body = renderTemplate(config.body, values);
+        // Email bodies from the rich-text editor are filled as HTML (values escaped); the outbox keeps the HTML.
+        const html = config.channel === "email" && isHtml(config.body) ? renderHtmlTemplate(config.body, values) : null;
+        const body = html ?? renderTemplate(config.body, values);
         let status: ActionMessage["status"];
         let error: string | null = null;
         let messageId: string | null = null;
@@ -255,7 +268,13 @@ export async function runActionJob(runId: number, job?: Pick<Job, "attempts" | "
         } else {
           seen.add(to.toLowerCase());
           try {
-            const result = await provider.send({ channel: config.channel, to, subject: subject ?? undefined, body });
+            const result = await provider.send({
+              channel: config.channel,
+              to,
+              subject: subject ?? undefined,
+              body: html ? htmlToText(html) : body,
+              ...(html ? { html } : {}),
+            });
             if (result.ok) {
               status = "sent";
               messageId = result.providerMessageId ?? null;

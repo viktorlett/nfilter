@@ -8,7 +8,9 @@ import { filterActions, mergeActions, stepIndex, type ActionListFilter } from "@
 import { CHANNEL_TONE, RUN_STATUS_TONE } from "@/lib/appearance";
 import { api } from "@/lib/client";
 import { formLinkValues, formsForRun } from "@/lib/forms";
+import { isHtml, renderHtmlTemplate } from "@/lib/rich-text";
 import { renderTemplate } from "@/lib/template";
+import { RichTextView } from "./RichTextEditor";
 import type { ActionMessage, ActionRun, Column, DataRecord, View } from "@/lib/types";
 
 type Props = {
@@ -194,7 +196,7 @@ function ActionDetail({
     if (!draft || !sample) return null;
     // Drafts keep no form snapshot; the view's form is what {{form_link}} would open now.
     const values = { ...sample.data, ...formLinkValues(run.config.forms ?? formsForRun(view.forms, null), sample.data) };
-    return { subject: renderTemplate(run.config.subject ?? "", values), body: renderTemplate(run.config.body, values) };
+    return { subject: renderTemplate(run.config.subject ?? "", values), body: run.channel === "email" && isHtml(run.config.body) ? renderHtmlTemplate(run.config.body, values) : renderTemplate(run.config.body, values) };
   }, [draft, sample, run, view.forms]);
 
   async function act(kind: "send" | "delete" | "duplicate") {
@@ -283,7 +285,11 @@ function ActionDetail({
             : t("actionList.message")}
         </p>
         {run.channel === "email" && <p className="font-medium">{preview?.subject ?? run.config.subject}</p>}
-        <p className="whitespace-pre-wrap break-words">{preview?.body ?? run.config.body}</p>
+        {run.channel === "email" && isHtml(run.config.body) ? (
+          <RichTextView html={preview?.body ?? run.config.body} />
+        ) : (
+          <p className="whitespace-pre-wrap break-words">{preview?.body ?? run.config.body}</p>
+        )}
       </div>
       {draft && <p className="text-xs text-ink-muted">{t("outbox.draftsHelp")}</p>}
       {!draft && (

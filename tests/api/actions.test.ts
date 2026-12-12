@@ -7,7 +7,7 @@ import * as run from "@/app/api/runs/[runId]/route";
 import * as query from "@/app/api/databases/[id]/records/query/route";
 import * as providers from "@/app/api/providers/route";
 import { mockProvider } from "@/lib/actions/providers/mock";
-import { INLINE_LIMIT, runActionJob } from "@/lib/actions/runner";
+import { INLINE_LIMIT, inlineLimit, runActionJob } from "@/lib/actions/runner";
 import { db } from "@/lib/db";
 import { actionMessages } from "@/db/schema";
 import { insertRecords } from "@/lib/repo";
@@ -107,6 +107,49 @@ describe("POST /api/views/:viewId/actions", () => {
   });
 });
 
+describe("rich-text email", () => {
+  it("sends an HTML body with its text version, escapes row values and keeps the HTML in the outbox", async () => {
+    const { viewId } = await seedView();
+    const send = vi.spyOn(mockProvider, "send");
+    const body = `<p>Hi <strong>{{full_name}}</strong>,</p><ul><li><p>Plan: {{plan}}</p></li></ul><p><a href="https://x.test/?p={{plan}}">Open</a></p><script>alert(1)</script>`;
+    const res = await call(actions.POST, { method: "POST", params: { viewId }, json: { ...EMAIL, body } });
+    expect(res.status).toBe(201);
+    expect(res.data.config.body).not.toContain("<script>"); // stored sanitized
+    expect(send).toHaveBeenCalledWith({
+      channel: "email",
+      to: "an@example.com",
+      subject: "Hi An Nguyen",
+      html: `<p>Hi <strong>An Nguyen</strong>,</p><ul><li><p>Plan: Pro</p></li></ul><p><a href="https://x.test/?p=Pro" target="_blank" rel="noopener noreferrer">Open</a></p>`,
+      body: "Hi An Nguyen,\n\n- Plan: Pro\n\nOpen (https://x.test/?p=Pro)",
+    });
+    const detail = await call(run.GET, { params: { runId: res.data.id } });
+    expect(detail.data.messages[0].body).toBe(send.mock.calls[0][0].html);
+  });
+
+  it("escapes markup in row values", async () => {
+    const { id, viewId } = await seedView();
+    await insertRecords(id, [{ full_name: "<img src=x onerror=alert(1)>", email: "x@example.com", plan: "Pro" }]);
+    const send = vi.spyOn(mockProvider, "send");
+    await call(actions.POST, { method: "POST", params: { viewId }, json: { ...EMAIL, body: "<p>Hi {{full_name}}</p>" } });
+    const html = send.mock.calls.map((c) => c[0].html).find((h) => h?.includes("img"));
+    expect(html).toBe("<p>Hi &lt;img src=x onerror=alert(1)&gt;</p>");
+  });
+
+  it("refuses an empty rich-text body", async () => {
+    const { viewId } = await seedView();
+    const res = await call(actions.POST, { method: "POST", params: { viewId }, json: { ...EMAIL, body: "<p></p>" } });
+    expect(res.status).toBe(400);
+    expect(res.data.error).toBe("Message is required");
+  });
+
+  it("leaves SMS bodies as plain text", async () => {
+    const { viewId } = await seedView();
+    const send = vi.spyOn(mockProvider, "send");
+    await call(actions.POST, { method: "POST", params: { viewId }, json: { channel: "sms", recipientKey: "phone", body: "<p>{{plan}} & more</p>" } });
+    expect(send.mock.calls[0][0]).toEqual({ channel: "sms", to: "+84901111111", body: "<p>Pro & more</p>" });
+  });
+});
+
 describe("outbox", () => {
   it("lists runs newest first, filters by view, and deletes them with the view", async () => {
     const { id, viewId } = await seedView();
@@ -162,6 +205,28 @@ describe("large runs", () => {
     expect(done.data.run).toMatchObject({ status: "completed", total: INLINE_LIMIT + 51, sent: INLINE_LIMIT + 51 });
     expect(done.data.run.finishedAt).toBeTruthy();
     expect(send).toHaveBeenCalledTimes(INLINE_LIMIT + 51);
+  });
+
+  it("queues even a small run when ACTIONS_INLINE_LIMIT=0, and the worker sends it", async () => {
+    vi.stubEnv("ACTIONS_INLINE_LIMIT", "0");
+    const { viewId } = await seedView();
+    const send = vi.spyOn(mockProvider, "send");
+    const started = await call(actions.POST, { method: "POST", params: { viewId }, json: EMAIL });
+    expect(started.data).toMatchObject({ status: "queued", total: 0 });
+    expect(send).not.toHaveBeenCalled();
+    await runPendingJobs(10, 4);
+    expect((await call(run.GET, { params: { runId: started.data.id } })).data.run).toMatchObject({ status: "completed", sent: 2, skipped: 2 });
+  });
+
+  it.each([
+    [undefined, INLINE_LIMIT],
+    ["", INLINE_LIMIT],
+    ["0", 0],
+    ["50", 50],
+    ["-1", INLINE_LIMIT],
+    ["x", INLINE_LIMIT],
+  ])("ACTIONS_INLINE_LIMIT=%j -> %i", (value, expected) => {
+    expect(inlineLimit(value)).toBe(expected);
   });
 
   it("runs a small view inline, so the response already has the result", async () => {

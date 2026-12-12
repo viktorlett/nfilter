@@ -6,10 +6,18 @@ import { db } from "./db";
 import { badRequest, notFound } from "./errors";
 import { formPlaceholders } from "./forms";
 import { getColumns, getView } from "./repo";
+import { isBlank, isHtml, sanitizeEmailHtml } from "./rich-text";
 import { unknownPlaceholders } from "./template";
 import type { Channel, MessageTemplate } from "./types";
 
 type Row = typeof emailTemplates.$inferSelect;
+
+/** A rich-text email body is stored sanitized; SMS and WhatsApp bodies are plain text. */
+function cleanBody(channel: Channel, body: string): string {
+  const clean = channel === "email" && isHtml(body) ? sanitizeEmailHtml(body) : body;
+  if (isBlank(clean)) throw badRequest("Message is required");
+  return clean;
+}
 
 const select = () =>
   db()
@@ -87,11 +95,12 @@ export async function createTemplate(
   const formId = input.formId ?? null;
   await checkForm(viewId, formId);
   const subject = input.channel === "email" ? (input.subject ?? null) : null;
+  const body = cleanBody(input.channel, input.body);
   await checkName(workspaceId, viewId, input.name);
-  await checkPlaceholders(viewId, subject, input.body);
+  await checkPlaceholders(viewId, subject, body);
   const [{ id }] = await db()
     .insert(emailTemplates)
-    .values({ workspaceId, viewId, formId, name: input.name, channel: input.channel, subject, body: input.body, createdBy: userId })
+    .values({ workspaceId, viewId, formId, name: input.name, channel: input.channel, subject, body, createdBy: userId })
     .$returningId();
   return getTemplate(workspaceId, id);
 }
@@ -105,7 +114,7 @@ export async function updateTemplate(
   const next = {
     name: input.name ?? current.name,
     subject: input.subject !== undefined ? input.subject : current.subject,
-    body: input.body ?? current.body,
+    body: input.body !== undefined ? cleanBody(current.channel, input.body) : current.body,
     formId: input.formId !== undefined ? input.formId : current.formId,
   };
   if (input.formId !== undefined) await checkForm(current.viewId, input.formId);

@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { IconMail, IconPlus } from "@/components/icons";
 import { toast } from "@/components/Toaster";
 import { Badge, Button, Card, Chip, ErrorText, Input, Label, Modal, PageHeader, Select, Spinner, Textarea } from "@/components/ui";
+import { RichTextEditor } from "@/components/RichTextEditor";
 import { CHANNEL_TONE } from "@/lib/appearance";
+import { htmlToText } from "@/lib/rich-text";
 import { api } from "@/lib/client";
 import { useI18n } from "@/i18n/client";
 import { CHANNELS, type Channel, type MessageTemplate, type View } from "@/lib/types";
@@ -93,7 +95,7 @@ export default function TemplatesPage() {
               </p>
             )}
             {tpl.subject && <p className="truncate text-sm font-semibold">{tpl.subject}</p>}
-            <p className="line-clamp-4 whitespace-pre-wrap text-sm text-ink-muted">{tpl.body}</p>
+            <p className="line-clamp-4 whitespace-pre-wrap text-sm text-ink-muted">{htmlToText(tpl.body)}</p>
             <div className="mt-auto flex flex-wrap gap-2 pt-2">
               <Button size="sm" onClick={() => setDraft({ id: tpl.id, name: tpl.name, channel: tpl.channel, subject: tpl.subject ?? "", body: tpl.body, viewId: tpl.viewId, formId: tpl.formId })}>
                 {t("common.edit")}
@@ -169,7 +171,11 @@ function TemplateEditor({ draft, onClose, onSaved }: { draft: Draft; onClose: ()
           </label>
           <label className="block">
             <Label>{t("templates.channel")}</Label>
-            <Select className="w-full" value={d.channel} disabled={!!d.id} onChange={(e) => setD({ ...d, channel: e.target.value as Channel })}>
+            <Select className="w-full" value={d.channel} disabled={!!d.id} onChange={(e) => {
+                const channel = e.target.value as Channel;
+                // SMS and WhatsApp are plain text: keep the words of a rich-text body.
+                setD({ ...d, channel, body: channel === "email" ? d.body : htmlToText(d.body) });
+              }}>
               {CHANNELS.map((c) => (
                 <option key={c} value={c}>
                   {t(`channels.${c}`)}
@@ -202,10 +208,17 @@ function TemplateEditor({ draft, onClose, onSaved }: { draft: Draft; onClose: ()
             <Input className="w-full" value={d.subject} onChange={(e) => setD({ ...d, subject: e.target.value })} placeholder={t("actions.subjectPlaceholder")} />
           </label>
         )}
-        <label className="block">
-          <Label hint={t("templates.placeholderHint")}>{t("actions.message")}</Label>
-          <Textarea className="w-full font-mono text-xs" rows={8} value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} />
-        </label>
+        {d.channel === "email" ? (
+          <div>
+            <Label hint={t("templates.placeholderHint")}>{t("actions.message")}</Label>
+            <RichTextEditor value={d.body} onChange={(body) => setD((prev) => ({ ...prev, body }))} minHeight="12rem" />
+          </div>
+        ) : (
+          <label className="block">
+            <Label hint={t("templates.placeholderHint")}>{t("actions.message")}</Label>
+            <Textarea className="w-full font-mono text-xs" rows={8} value={d.body} onChange={(e) => setD({ ...d, body: e.target.value })} />
+          </label>
+        )}
         <ErrorText>{error}</ErrorText>
       </div>
     </Modal>

@@ -4,7 +4,10 @@ export interface OutgoingMessage {
   channel: Channel;
   to: string;
   subject?: string; // email only
+  /** Plain text; for a rich-text email, the text version of `html`. */
   body: string;
+  /** Email only: the HTML body, already filled and sanitized. */
+  html?: string;
 }
 
 export type SendResult = { ok: true; providerMessageId?: string } | { ok: false; error: string };

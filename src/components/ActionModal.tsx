@@ -5,7 +5,9 @@ import { Badge, Button, ErrorText, Input, Label, Modal, PillTab, PillTabs, Selec
 import { useI18n } from "@/i18n/client";
 import { api } from "@/lib/client";
 import { formLinkValues, formPlaceholders, formsForRun } from "@/lib/forms";
+import { renderHtmlTemplate } from "@/lib/rich-text";
 import { renderTemplate } from "@/lib/template";
+import { RichTextEditor, RichTextView, type RichTextHandle } from "./RichTextEditor";
 import { toast } from "./Toaster";
 import {
   CHANNELS,
@@ -135,6 +137,7 @@ function SendForm({
   const [error, setError] = useState("");
   const [result, setResult] = useState<ActionRun | null>(null);
   const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const richRef = useRef<RichTextHandle>(null);
   const placeholders = useMemo(() => [...columns.map((c) => c.key), ...formPlaceholders(view.forms)], [columns, view.forms]);
 
   // Templates: picking one fills subject and body; edits stay local until "Update template".
@@ -254,6 +257,7 @@ function SendForm({
   const insert = (key: string) => {
     const el = bodyRef.current;
     const token = `{{${key}}}`;
+    if (channel === "email") return richRef.current ? richRef.current.insert(token) : setBody((b) => b + token);
     if (!el) return setBody((b) => b + token);
     const { selectionStart: s, selectionEnd: e } = el;
     setBody(body.slice(0, s) + token + body.slice(e));
@@ -435,10 +439,17 @@ function SendForm({
           <Input className="w-full" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t("actions.subjectPlaceholder")} />
         </label>
       )}
-      <label className="block">
-        <Label hint={t("actions.messageHint")}>{t("actions.message")}</Label>
-        <Textarea ref={bodyRef} className="w-full font-mono text-xs" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
-      </label>
+      {channel === "email" ? (
+        <div>
+          <Label hint={t("actions.messageHint")}>{t("actions.message")}</Label>
+          <RichTextEditor ref={richRef} value={body} onChange={setBody} />
+        </div>
+      ) : (
+        <label className="block">
+          <Label hint={t("actions.messageHint")}>{t("actions.message")}</Label>
+          <Textarea ref={bodyRef} className="w-full font-mono text-xs" rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+        </label>
+      )}
       <div className="flex flex-wrap gap-1">
         {placeholders.map((key) => (
           <button
@@ -461,7 +472,11 @@ function SendForm({
             {t("actions.previewFor", { recipient: String(sample.data[recipientKey] ?? t("actions.noRecipient")) })}
           </p>
           {channel === "email" && <p className="font-medium">{renderTemplate(subject, sampleValues)}</p>}
-          <p className="whitespace-pre-wrap break-words">{renderTemplate(body, sampleValues)}</p>
+          {channel === "email" ? (
+            <RichTextView html={renderHtmlTemplate(body, sampleValues)} />
+          ) : (
+            <p className="whitespace-pre-wrap break-words">{renderTemplate(body, sampleValues)}</p>
+          )}
         </div>
       )}
       <ErrorText>{error}</ErrorText>

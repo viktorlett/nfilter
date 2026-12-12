@@ -147,7 +147,7 @@ export const actionInput = z.object({
   channel: z.enum(CHANNELS),
   recipientKey: z.string().min(1, "Pick a recipient column"),
   subject: z.string().max(500).optional(),
-  body: z.string().trim().min(1, "Message is required").max(10000),
+  body: z.string().trim().min(1, "Message is required").max(20000),
   dedupe: z.boolean().default(true),
   /** The action's name; defaults to the template's name or "<Channel> to <view>". */
   name: z.string().trim().max(191).optional(),
@@ -183,7 +183,7 @@ export const templateInput = z
     name: z.string().trim().min(1, "Template name is required").max(191),
     channel: z.enum(CHANNELS).default("email"),
     subject: z.string().trim().max(500).optional().nullable(),
-    body: z.string().trim().min(1, "Message is required").max(10000),
+    body: z.string().trim().min(1, "Message is required").max(20000),
     /** null or missing: for the whole workspace; set: only for this view */
     viewId: z.number().int().positive().optional().nullable(),
     /** A form of that view for {{form_link}} */
@@ -193,7 +193,7 @@ export const templateInput = z
 export const updateTemplateInput = z.object({
   name: z.string().trim().min(1).max(191).optional(),
   subject: z.string().trim().max(500).optional().nullable(),
-  body: z.string().trim().min(1).max(10000).optional(),
+  body: z.string().trim().min(1).max(20000).optional(),
   formId: z.number().int().positive().optional().nullable(),
 });
 

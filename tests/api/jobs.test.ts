@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { jobs } from "@/db/schema";
 import { db } from "@/lib/db";
 import { claimNext, enqueue, getJob, registerJob, requeueStale, runJob } from "@/lib/jobs";
-import { runPendingJobs } from "@/lib/worker";
+import { runPendingJobs, workerConcurrency } from "@/lib/worker";
 
 describe("job queue", () => {
   it("runs queued jobs in order and marks them completed", async () => {
@@ -15,6 +15,38 @@ describe("job queue", () => {
     expect(seen).toEqual([1, 2]);
     expect((await getJob(a))?.status).toBe("completed");
     expect((await getJob(b))?.attempts).toBe(1);
+  });
+
+  it("runs jobs several at a time, each once, up to the limit", async () => {
+    let running = 0;
+    let peak = 0;
+    const seen: number[] = [];
+    registerJob("test.slow", async (p) => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 30));
+      seen.push(Number(p.n));
+      running--;
+    });
+    for (let n = 1; n <= 10; n++) await enqueue("test.slow", { n });
+    expect(await runPendingJobs(6, 4)).toBe(6);
+    expect(peak).toBe(4);
+    expect(await runPendingJobs(100, 4)).toBe(4);
+    expect(seen.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(await runPendingJobs(100, 4)).toBe(0);
+  });
+
+  it.each([
+    [undefined, 1],
+    ["", 1],
+    ["4", 4],
+    ["0", 1],
+    ["-2", 1],
+    ["2.5", 1],
+    ["abc", 1],
+    ["100", 32],
+  ])("WORKER_CONCURRENCY=%j -> %i", (value, expected) => {
+    expect(workerConcurrency(value)).toBe(expected);
   });
 
   it("never hands the same job to two workers", async () => {
