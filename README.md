@@ -30,6 +30,9 @@ npm run dev                     # http://localhost:3000
 
 On macOS with Homebrew: `brew install mysql && brew services start mysql`.
 
+To run nFilter on a server (Linux cloud server or Windows VPS, with pm2, nginx/Caddy and HTTPS), follow
+[docs/deploy.md](docs/deploy.md).
+
 Open the app and create an account. The first account to sign up becomes the owner of any data that
 existed before accounts were added (it was moved into "My workspace" by the migration).
 
