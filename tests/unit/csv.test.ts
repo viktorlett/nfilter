@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCsvForDatabase, recordsToCsvChunk, templateCsv } from "@/lib/csv";
+import { parseCsvForDatabase, readCsvHeader, recordsToCsvChunk, templateCsv } from "@/lib/csv";
 import type { Column } from "@/lib/types";
 
 const COLUMNS: Column[] = [
@@ -117,6 +117,39 @@ describe("parseCsvForDatabase", () => {
     const body = Array.from({ length: 300 }, () => "An,bad").join("\n");
     const r = parseCsvForDatabase(`Full name,Email\n${body}`, COLUMNS);
     expect(r.issues.at(-1)?.message).toBe("Stopped after 200 problems");
+  });
+});
+
+describe("parseCsvForDatabase, positional", () => {
+  const text = (name: string, key: string, position: number): Column => ({ ...COLUMNS[0], id: -(position + 1), name, key, required: false, position });
+  const cols = [text("Email", "email", 0), text("Email 2", "email_2", 1)];
+
+  it("reads each header position into the column at that position, without matching names", () => {
+    const r = parseCsvForDatabase("Email,EMAIL\na@x.com,b@x.com\n", cols, { positional: true });
+    expect(r.ok).toBe(true);
+    expect(r.validRows).toEqual([{ email: "a@x.com", email_2: "b@x.com" }]);
+    expect(r.columns).toEqual([
+      { key: "email", name: "Email", header: "Email" },
+      { key: "email_2", name: "Email 2", header: "EMAIL" },
+    ]);
+    expect(r.ignored).toEqual([]);
+  });
+
+  it("still refuses rows with the wrong number of values", () => {
+    const r = parseCsvForDatabase("Email,EMAIL\na@x.com\n", cols, { positional: true });
+    expect(r.ok).toBe(false);
+    expect(r.invalidRows[0].line).toBe(2);
+  });
+});
+
+describe("readCsvHeader", () => {
+  it.each([
+    ["Name,Email\nAn,a@x.com", ["Name", "Email"]],
+    ["\uFEFF\n\n Name ,\"Phone, mobile\"\n1,2", [" Name ", "Phone, mobile"]],
+    ["", []],
+    ["\n\n", []],
+  ])("reads the first non-blank line of %j", (csv, header) => {
+    expect(readCsvHeader(csv)).toEqual(header);
   });
 });
 

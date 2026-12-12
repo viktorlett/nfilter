@@ -18,7 +18,8 @@ export type ColumnInput = z.infer<typeof columnInput>;
 export const createDatabaseInput = z.object({
   name: z.string().trim().min(1, "Name is required").max(191),
   description: z.string().trim().max(5000).optional().nullable(),
-  columns: z.array(columnInput).min(1, "Add at least one column").max(100),
+  /** May be empty: columns can be added later, or made from a CSV's header row on the first import. */
+  columns: z.array(columnInput).max(100).default([]),
 });
 
 export const updateDatabaseInput = z.object({
@@ -43,6 +44,10 @@ export const updateColumnInput = z.object({
   required: z.boolean().optional(),
   options: z.array(z.string().trim().min(1)).optional(),
   position: z.number().int().optional(),
+  /** A new type: every existing value is read again as that type (src/lib/column-retype.ts). */
+  type: z.enum(COLUMN_TYPES).optional(),
+  /** With a type change: refuse when values don't fit (default), or empty those cells. */
+  invalidValues: z.enum(["refuse", "clear"]).optional(),
 });
 
 const operator = z.enum([

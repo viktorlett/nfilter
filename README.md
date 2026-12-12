@@ -79,7 +79,7 @@ database needs no migration. Filters on those values are built with Drizzle's `s
 | Concept | What it is |
 | --- | --- |
 | **Database** | A named table you define. Each has any number of typed columns. |
-| **Column** | `text`, `number`, `email`, `phone`, `date` (YYYY-MM-DD), `boolean` (checkbox) or `select` (fixed options). Columns can be required. Each gets a `key` (e.g. `full_name`) used in message templates. |
+| **Column** | `text`, `number`, `email`, `phone`, `date` (YYYY-MM-DD), `boolean` (checkbox) or `select` (fixed options). Columns can be required. Each gets a `key` (e.g. `full_name`) used in message templates. A database can start with no columns: add them later, or let its first CSV import make one `text` column per header. A column's type can be changed later (**Columns**, type menu; `PATCH /api/databases/:id/columns/:columnId` with `type`): every existing value is read again as the new type, values that don't fit refuse the change (422, `?dryRun=1` previews it) unless `invalidValues: "clear"` empties them, saved view filter conditions that no longer fit are removed, and an indexed column's index is rebuilt. New columns have no lookup index: turn one on per column in **Columns** (`PUT /api/databases/:id/columns/:columnId/index`, at most 20 per database) for faster filters and sorts on big databases. |
 | **Row** | Stored as a JSON document in `records.data`, keyed by column key. Values are validated and normalized against the column type on every write (emails lowercased, phones stripped to `+digits`, select values matched to their option). |
 | **Filter** | A tree of conditions joined by AND/OR, with nested groups. Operators depend on column type (contains, is, >, before, is any of, is empty, …). It compiles to a parameterized Drizzle `sql` condition over `JSON_EXTRACT`. |
 | **View** | A saved filter + sort. A database has many views; they show as tabs above the grid. |
@@ -211,5 +211,5 @@ src/app/ & src/components/ UI (grid, filter builder, views, import, actions, out
 ## Not included yet
 
 No email verification, password reset or invitations for people without an account (they sign up first,
-then an owner adds them). The login limit is per server process. A column's type can't be changed after
-creation.
+then an owner adds them). The login limit is per server process. A view's own columns can't change type
+(database columns can, see below).

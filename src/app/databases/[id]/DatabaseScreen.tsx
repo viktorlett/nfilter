@@ -4,9 +4,11 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActionModal } from "@/components/ActionModal";
 import { ColumnsModal } from "@/components/ColumnsModal";
+import { DeleteDatabaseModal } from "@/components/DeleteDatabaseModal";
 import { DataGrid } from "@/components/DataGrid";
 import { DatabaseTitle } from "@/components/DatabaseTitle";
 import { FilterBuilder, SortBuilder, countConditions } from "@/components/FilterBuilder";
+import { draftChanged, type FilterQuery } from "@/lib/filter-draft";
 import { NewRecordModal } from "@/components/RecordForm";
 import { ViewColumnModal } from "@/components/ViewColumnModal";
 import { FormsModal } from "@/components/FormsModal";
@@ -18,7 +20,7 @@ import { parseRowLimit } from "@/lib/row-scope";
 import { cycleIndex } from "@/lib/menu";
 import { toast } from "@/components/Toaster";
 import { notifyDatabasesChanged } from "@/components/AppShell";
-import { IconBolt, IconChevronDown, IconChevronLeft, IconColumns, IconDownload, IconFilter, IconForm, IconLock, IconPlus, IconSort, IconUpload } from "@/components/icons";
+import { IconBolt, IconChevronDown, IconChevronLeft, IconColumns, IconDownload, IconFilter, IconForm, IconLock, IconPlus, IconSearch, IconSort, IconUpload } from "@/components/icons";
 import { Button, Card, ErrorText, IconButton, Input, Modal, PillButton, PillTab, PillTabs, Select, Spinner } from "@/components/ui";
 import { useI18n } from "@/i18n/client";
 import { api } from "@/lib/client";
@@ -55,6 +57,8 @@ export function DatabaseScreen() {
   const [sorts, setSorts] = useState<SortRule[]>([]);
   // The view's row limit being edited (null: every row).
   const [limit, setLimit] = useState<number | null>(null);
+  // What the filter panel edits. The grid keeps showing `filter`/`limit` until Search applies the draft.
+  const [filterDraft, setFilterDraft] = useState<FilterQuery>({ filter: emptyFilter(), limit: null });
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [records, setRecords] = useState<DataRecord[]>([]);
@@ -67,7 +71,7 @@ export function DatabaseScreen() {
   const [queryError, setQueryError] = useState("");
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [panel, setPanel] = useState<"filter" | "sort" | null>(null);
-  const [modal, setModal] = useState<null | "row" | "columns" | "saveAs" | "rename" | "actions" | "needView" | "forms" | "actionList" | "deleteView" | "nextStep">(null);
+  const [modal, setModal] = useState<null | "row" | "columns" | "saveAs" | "rename" | "actions" | "needView" | "forms" | "actionList" | "deleteView" | "nextStep" | "deleteDatabase">(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [viewColumn, setViewColumn] = useState<Column | "new" | null>(null);
 
@@ -110,11 +114,20 @@ export function DatabaseScreen() {
   if (viewSignature !== loadedSignature) {
     setLoadedSignature(viewSignature);
     setFilter(view ? view.filter : emptyFilter());
+    setFilterDraft({ filter: view ? view.filter : emptyFilter(), limit: view?.rowLimit ?? null });
     setSorts(view ? view.sorts : []);
     setLimit(view?.rowLimit ?? null);
     setPage(1);
     setSelected(new Set());
   }
+
+  const searchPending = draftChanged({ filter, limit }, filterDraft);
+  /** Runs the query with the filter panel's draft. */
+  const applySearch = () => {
+    setFilter(filterDraft.filter);
+    setLimit(filterDraft.limit);
+    setPage(1);
+  };
 
   const dirty = useMemo(() => {
     const base = view ? { filter: view.filter, sorts: view.sorts, limit: view.rowLimit } : { filter: emptyFilter(), sorts: [], limit: null };
@@ -258,6 +271,9 @@ export function DatabaseScreen() {
             <IconPlus size={16} />
             {t("database.newRow")}
           </Button>
+          <Button variant="ghost" className="text-rose-700 hover:bg-rose-50" onClick={() => setModal("deleteDatabase")}>
+            {t("deleteDatabase.button")}
+          </Button>
         </div>
       </div>
 
@@ -332,7 +348,7 @@ export function DatabaseScreen() {
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {dirty && view && (
             <>
-              <Button size="sm" variant="ghost" onClick={() => (setFilter(view.filter), setSorts(view.sorts), setLimit(view.rowLimit))}>
+              <Button size="sm" variant="ghost" onClick={() => (setFilter(view.filter), setSorts(view.sorts), setLimit(view.rowLimit), setFilterDraft({ filter: view.filter, limit: view.rowLimit }))}>
                 {t("database.reset")}
               </Button>
               <Button size="sm" onClick={saveView}>
@@ -374,10 +390,17 @@ export function DatabaseScreen() {
                 columns={columns}
                 view={view}
                 chain={chain}
-                filter={filter}
-                onChange={(f) => (setFilter(f), setPage(1))}
+                filter={filterDraft.filter}
+                onChange={(f) => setFilterDraft((d) => ({ ...d, filter: f }))}
               />
-              <RowLimitField key={`${view?.id ?? "all"}:${limit}`} value={limit} onChange={(n) => (setLimit(n), setPage(1))} />
+              <RowLimitField key={`${view?.id ?? "all"}:${filterDraft.limit}`} value={filterDraft.limit} onChange={(n) => setFilterDraft((d) => ({ ...d, limit: n }))} />
+              <div className="flex items-center gap-3 border-t border-line pt-4">
+                <Button variant="primary" disabled={!searchPending} onClick={applySearch}>
+                  <IconSearch size={15} />
+                  {t("filter.search")}
+                </Button>
+                {searchPending && <span className="text-xs text-ink-muted">{t("filter.searchPending")}</span>}
+              </div>
             </div>
           ) : (
             <SortBuilder columns={columns} value={sorts} onChange={(s) => (setSorts(s), setPage(1))} />
@@ -428,7 +451,23 @@ export function DatabaseScreen() {
         columns={db.columns}
         onCreated={() => (toast(t("database.rowAdded"), "success"), refresh())}
       />
-      <ColumnsModal open={modal === "columns"} onClose={() => setModal(null)} db={db} onChanged={() => (loadDb(), refresh())} />
+      <ColumnsModal
+        open={modal === "columns"}
+        onClose={() => setModal(null)}
+        db={db}
+        onChanged={() => (loadDb(), refresh())}
+        onDeleteDatabase={() => setModal("deleteDatabase")}
+      />
+      {modal === "deleteDatabase" && (
+        <DeleteDatabaseModal
+          database={db}
+          onClose={() => setModal(null)}
+          onDeleted={() => {
+            notifyDatabasesChanged();
+            router.push("/");
+          }}
+        />
+      )}
       <NewViewModal
         open={modal === "saveAs" || modal === "needView" || modal === "nextStep"}
         title={modal === "needView" ? t("database.needViewTitle") : modal === "nextStep" ? t("viewSteps.title") : t("database.saveAsTitle")}

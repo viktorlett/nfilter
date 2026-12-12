@@ -32,32 +32,37 @@ async function indexRows(databaseId: number) {
   return rows.map((r) => [Number(r.record_id), r.col, r.num === null ? null : Number(r.num), r.str, Number(r.trunc)]);
 }
 
-describe("automatic indexing", () => {
-  it("indexes indexable columns when a database is created, but not checkboxes", async () => {
+describe("no automatic indexing", () => {
+  it("creates databases and columns without an index", async () => {
     const id = await seedCustomers();
-    const cols = await getColumns(id);
-    for (const c of cols) expect(c.indexStatus).toBe(c.type === "boolean" ? "none" : "ready");
-  });
-
-  it("indexes a newly added column; an empty database is ready at once", async () => {
-    const id = await seedCustomers();
+    for (const c of await getColumns(id)) expect(c.indexStatus).toBe("none");
     const created = await call(columns.POST, { method: "POST", params: { id }, json: { name: "Notes", type: "text" } });
-    // The database has rows, so the build is queued.
-    expect(created.data.indexStatus).toBe("building");
-    expect(await runPendingJobs()).toBe(1);
-    expect((await col(id, "notes")).indexStatus).toBe("ready");
-
-    const empty = await call(databases.POST, { method: "POST", json: { name: "E", columns: [{ name: "A", type: "number" }] } });
-    expect((await getColumns(empty.data.id))[0].indexStatus).toBe("ready");
+    expect(created.data.indexStatus).toBe("none");
+    expect(await runPendingJobs()).toBe(0);
+    expect(Number(((await db().execute(sql`SELECT COUNT(*) AS n FROM record_index`)) as unknown as [[{ n: number }]])[0][0].n)).toBe(0);
   });
 
-  it("stops auto-indexing at the per-database limit", async () => {
-    const many = Array.from({ length: MAX_INDEXED_PER_DATABASE + 3 }, (_, i) => ({ name: `C${i}`, type: "text" }));
+  it("makes header columns from a first import without an index", async () => {
+    const empty = await call(databases.POST, { method: "POST", json: { name: "E" } });
+    await call(importRoute.POST, { method: "POST", params: { id: empty.data.id }, body: csvForm("Name,Age\nAn,4\n") });
+    expect((await getColumns(empty.data.id)).map((c: { indexStatus: string }) => c.indexStatus)).toEqual(["none", "none"]);
+  });
+
+  it("indexes a column of an empty database at once when turned on", async () => {
+    const empty = await call(databases.POST, { method: "POST", json: { name: "E", columns: [{ name: "A", type: "number" }] } });
+    const a = (await getColumns(empty.data.id))[0];
+    const on = await call(columnIndex.PUT, { method: "PUT", params: { id: empty.data.id, columnId: a.id } });
+    expect(on.data.indexStatus).toBe("ready");
+  });
+
+  it("refuses to index past the per-database limit", async () => {
+    const many = Array.from({ length: MAX_INDEXED_PER_DATABASE + 1 }, (_, i) => ({ name: `C${i}`, type: "text" }));
     const res = await call(databases.POST, { method: "POST", json: { name: "Wide", columns: many } });
     const cols = await getColumns(res.data.id);
-    expect(cols.filter((c: { indexStatus: string }) => c.indexStatus === "ready")).toHaveLength(MAX_INDEXED_PER_DATABASE);
-    const last = cols.at(-1);
-    const enable = await call(columnIndex.PUT, { method: "PUT", params: { id: res.data.id, columnId: last.id } });
+    for (const c of cols.slice(0, MAX_INDEXED_PER_DATABASE)) {
+      expect((await call(columnIndex.PUT, { method: "PUT", params: { id: res.data.id, columnId: c.id } })).status).toBe(200);
+    }
+    const enable = await call(columnIndex.PUT, { method: "PUT", params: { id: res.data.id, columnId: cols.at(-1).id } });
     expect(enable.status).toBe(400);
     expect(enable.data.error).toMatch(/at most 20/);
   });
@@ -65,7 +70,7 @@ describe("automatic indexing", () => {
 
 describe("index endpoints", () => {
   it("turns an index off and on again, backfilling existing rows", async () => {
-    const id = await seedCustomers();
+    const id = await seedCustomers({ indexed: "before-rows" });
     const plan = await col(id, "plan");
     const before = await indexRows(id);
 
@@ -113,7 +118,7 @@ describe("index endpoints", () => {
 
 describe("index maintenance", () => {
   it("indexes exactly the rows a partial import (skipInvalid) inserted", async () => {
-    const id = await seedCustomers();
+    const id = await seedCustomers({ indexed: "before-rows" });
     const before = new Set((await indexRows(id)).map((r) => r[0]));
     const res = await call(importRoute.POST, {
       method: "POST",
@@ -131,7 +136,7 @@ describe("index maintenance", () => {
   });
 
   it("keeps index rows in step with created, edited, imported and deleted rows", async () => {
-    const id = await seedCustomers();
+    const id = await seedCustomers({ indexed: "before-rows" });
     const created = await call(records.POST, {
       method: "POST",
       params: { id },
@@ -171,7 +176,7 @@ describe("index maintenance", () => {
   });
 
   it("a backfill and write-time maintenance produce identical index rows", async () => {
-    const live = await seedCustomers(); // maintained on insert
+    const live = await seedCustomers({ indexed: "before-rows" }); // maintained on insert
     const backfilled = await seedCustomers({ indexed: false });
     await buildAllIndexes(backfilled); // built by the job
     const strip = (rows: unknown[][]) => rows.map(([, ...rest]) => rest);
@@ -179,7 +184,7 @@ describe("index maintenance", () => {
   });
 
   it("removes index rows when a column or database is deleted", async () => {
-    const id = await seedCustomers();
+    const id = await seedCustomers({ indexed: "before-rows" });
     const plan = await col(id, "plan");
     await call(column.DELETE, { method: "DELETE", params: { id, columnId: plan.id } });
     expect((await indexRows(id)).filter((r) => r[1] === "plan")).toEqual([]);

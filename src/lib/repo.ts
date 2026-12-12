@@ -2,8 +2,9 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { columns as columnsT, databases, recordIndex, records, viewCellValues, viewColumns as viewColumnsT, viewForms, views as viewsT } from "@/db/schema";
 import { db, type Tx } from "./db";
-import { autoIndex, clearIndexRows, refreshIndexRows, jsonPath } from "./indexing";
-import { badRequest, notFound } from "./errors";
+import { clearIndexRows, refreshIndexRows, jsonPath } from "./indexing";
+import { badRequest, conflict, notFound } from "./errors";
+import { columnNamesFromHeader } from "./column-type";
 import { compileFilter, compileScope, compileSort, indexedSortColumn } from "./filters";
 import type { CellInput, ColumnInput } from "./schemas";
 import { emptyFilter, MAX_VIEW_COLUMNS, type RowScope, type CellValue, type Column, type ViewForm, type DatabaseDetail, type DatabaseSummary, type DataRecord, type FilterGroup, type RecordData, type SortRule, type View } from "./types";
@@ -154,7 +155,7 @@ export async function createDatabase(
     for (const [i, col] of input.columns.entries()) await insertColumn(tx, id, col, uniqueKey(col.name, taken), i);
     return id;
   });
-  await autoIndex(await getColumns(databaseId));
+  // Columns start without a lookup index; the user turns one on per column (src/lib/indexing.ts).
   return databaseId;
 }
 
@@ -164,11 +165,6 @@ export async function updateDatabase(id: number, input: { name?: string; descrip
   if (input.name !== undefined) set.name = input.name;
   if (input.description !== undefined) set.description = input.description;
   if (Object.keys(set).length) await db().update(databases).set(set).where(eq(databases.id, id));
-}
-
-export async function deleteDatabase(id: number) {
-  const [res] = await db().delete(databases).where(eq(databases.id, id));
-  if (!res.affectedRows) throw notFound("Database not found");
 }
 
 const touch = (databaseId: number) =>
@@ -212,9 +208,40 @@ export async function addColumn(databaseId: number, col: ColumnInput): Promise<C
   const key = uniqueKey(col.name, new Set([...existing.map((c) => c.key), ...viewKeys]));
   const position = existing.reduce((m, c) => Math.max(m, c.position), -1) + 1;
   await db().transaction((tx) => insertColumn(tx, databaseId, col, key, position));
-  const created = (await getColumns(databaseId)).find((c) => c.key === key)!;
-  await autoIndex([created]);
   return (await getColumns(databaseId)).find((c) => c.key === key)!;
+}
+
+/**
+ * Text columns for a CSV header, for a database that has no columns yet: one per header position, names made
+ * unique (also against the views' own columns) and keys that clash with nothing. Not saved: ids are negative.
+ */
+export async function draftColumnsFromHeader(databaseId: number, header: string[]): Promise<Column[]> {
+  const viewCols = await allViewColumns(databaseId);
+  const names = columnNamesFromHeader(header, viewCols.map((c) => c.name));
+  const taken = new Set(viewCols.map((c) => c.key));
+  return names.map((name, i) => ({
+    id: -(i + 1),
+    databaseId,
+    name,
+    key: uniqueKey(name, taken),
+    type: "text" as const,
+    required: false,
+    options: [],
+    position: i,
+    indexStatus: "none" as const,
+    indexError: null,
+  }));
+}
+
+/** Saves the drafted columns, with their keys. 409 if the database got columns in the meantime. */
+export async function createDraftColumns(databaseId: number, drafts: Column[]): Promise<Column[]> {
+  await db().transaction(async (tx) => {
+    await tx.select({ id: databases.id }).from(databases).where(eq(databases.id, databaseId)).for("update");
+    const [{ n }] = await tx.select({ n: count() }).from(columnsT).where(eq(columnsT.databaseId, databaseId));
+    if (Number(n) > 0) throw conflict("The database got columns while the file was being imported. Import it again.");
+    for (const c of drafts) await insertColumn(tx, databaseId, { name: c.name, type: "text", required: false, options: [] }, c.key, c.position);
+  });
+  return getColumns(databaseId);
 }
 
 export async function updateColumn(

@@ -39,16 +39,17 @@ export const CUSTOMERS: RecordData[] = [
 
 /**
  * Creates the "Customers" database with the five rows above. Returns its id.
- * `indexed: false` leaves every column unindexed (queries read the JSON); `true` waits until all are indexed.
- * The default is what the app does: index while the database is still empty, so columns are ready right away.
+ * By default no column is indexed, as in the app (queries read the JSON). `indexed: true` indexes every
+ * indexable column after the rows are in and waits for the build (a backfill); `"before-rows"` turns the
+ * indexes on while the database is empty, so the rows are indexed as they are written.
  */
-export async function seedCustomers(opts: { indexed?: boolean; workspaceId?: number } = {}): Promise<number> {
+export async function seedCustomers(opts: { indexed?: boolean | "before-rows"; workspaceId?: number } = {}): Promise<number> {
   const id = await createDatabase(opts.workspaceId ?? testUser().workspaceId, {
     name: "Customers",
     description: "test",
     columns: CUSTOMER_COLUMNS,
   });
-  if (opts.indexed === false) await setAllIndexes(id, false);
+  if (opts.indexed === "before-rows") await setAllIndexes(id, true);
   await insertRecords(id, CUSTOMERS);
   if (opts.indexed === true) await buildAllIndexes(id);
   return id;

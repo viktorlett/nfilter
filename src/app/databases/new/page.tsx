@@ -12,11 +12,8 @@ export default function NewDatabasePage() {
   const { t } = useI18n();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
-  const [columns, setColumns] = useState<DraftColumn[]>([
-    { name: t("newDatabase.defaultName"), type: "text", required: true, options: "" },
-    { name: t("newDatabase.defaultEmail"), type: "email", required: false, options: "" },
-    { name: t("newDatabase.defaultPhone"), type: "phone", required: false, options: "" },
-  ]);
+  // No columns by default: add them here, or let the first CSV import make them from its header row.
+  const [columns, setColumns] = useState<DraftColumn[]>([]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -72,7 +69,7 @@ export default function NewDatabasePage() {
             value={c}
             onChange={(v) => update(i, v)}
             onMove={(d) => move(i, d)}
-            onRemove={columns.length > 1 ? () => setColumns((cs) => cs.filter((_, j) => j !== i)) : undefined}
+            onRemove={() => setColumns((cs) => cs.filter((_, j) => j !== i))}
           />
         ))}
         <Button variant="ghost" onClick={() => setColumns((cs) => [...cs, newDraftColumn()])}>

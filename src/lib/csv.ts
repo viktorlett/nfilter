@@ -53,7 +53,7 @@ const isBlank = (cells: string[]) => cells.every((c) => !c.trim());
  * import refuses the file) but `validRows` still holds the good rows for an import that skips the bad ones.
  * Blank lines are ignored; line numbers count every record of the file, header included.
  */
-export function parseCsvForDatabase(text: string, columns: Column[]): ImportResult {
+export function parseCsvForDatabase(text: string, columns: Column[], opts: { positional?: boolean } = {}): ImportResult {
   const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), { skipEmptyLines: false });
   const fileIssues: ImportIssue[] = [];
   // A file with a single column has no delimiter to detect; that is not a problem. Anything else (an unclosed
@@ -72,7 +72,10 @@ export function parseCsvForDatabase(text: string, columns: Column[]): ImportResu
     .slice(headerIndex + 1)
     .filter((r) => !isBlank(r.cells));
 
-  const match = matchHeaders(header, columns);
+  // positional: the columns were made from this header, one per position (a database's first import).
+  const match = opts.positional
+    ? { byPosition: header.map((_, i) => columns[i] ?? null), columns: columns.map((c, i) => ({ key: c.key, name: c.name, header: header[i] ?? null })), ignored: [], issues: [] }
+    : matchHeaders(header, columns);
   const mapping = match.byPosition;
   const seen = new Set(mapping.filter((c) => c).map((c) => c!.key));
   for (const issue of match.issues) fileIssues.push({ row: headerIndex + 1, ...issue });
@@ -114,6 +117,12 @@ export function parseCsvForDatabase(text: string, columns: Column[]): ImportResu
   if (issues.length >= MAX_ISSUES) issues.push({ message: `Stopped after ${MAX_ISSUES} problems` });
   const ok = invalidRows.length === 0;
   return { ok, fileOk: true, rows: ok ? validRows : [], issues, validRows, invalidRows, ...report };
+}
+
+/** The file's header row (its first non-blank line), or [] for an empty or unreadable file. */
+export function readCsvHeader(text: string): string[] {
+  const parsed = Papa.parse<string[]>(text.replace(/^\uFEFF/, ""), { skipEmptyLines: false });
+  return parsed.data.find((cells) => !isBlank(cells)) ?? [];
 }
 
 export function templateCsv(columns: Column[]): string {

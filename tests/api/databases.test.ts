@@ -44,9 +44,15 @@ describe("GET/POST /api/databases", () => {
     expect(detail.data.columns[0].required).toBe(true);
   });
 
+  it.each([[{ name: "Empty", columns: [] }], [{ name: "Empty" }]])("creates a database without columns %#", async (json) => {
+    const res = await call(databases.POST, { method: "POST", json });
+    expect(res.status).toBe(201);
+    const detail = await call(database.GET, { params: { id: res.data.id } });
+    expect(detail.data).toMatchObject({ name: "Empty", columns: [] });
+  });
+
   it.each([
     [{ name: "", columns: [{ name: "A", type: "text" }] }, /Name is required/],
-    [{ name: "X", columns: [] }, /at least one column/],
     [{ name: "X", columns: [{ name: "S", type: "select", options: [] }] }, /at least one option/],
     [{ name: "X", columns: [{ name: "A", type: "money" }] }, /type/],
     [{ name: "X", columns: [{ name: "Name", type: "text" }, { name: "name", type: "text" }] }, /used twice/],
@@ -124,7 +130,9 @@ describe("/api/databases/:id", () => {
     expect(patched.status).toBe(200);
     expect(patched.data).toMatchObject({ name: "Clients", description: null });
 
-    expect((await call(database.DELETE, { method: "DELETE", params: { id } })).status).toBe(204);
+    const deleted = await call(database.DELETE, { method: "DELETE", params: { id } });
+    expect(deleted.status).toBe(200);
+    expect(deleted.data.deleted).toMatchObject({ records: 5, columns: 8, views: 0 });
     expect((await call(database.GET, { params: { id } })).status).toBe(404);
     expect((await call(database.DELETE, { method: "DELETE", params: { id } })).status).toBe(404);
   });

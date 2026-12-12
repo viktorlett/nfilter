@@ -24,6 +24,8 @@ interface ImportResponse {
   columns: ColumnMatch[];
   /** Dry run only: the first rows as they would be stored. */
   preview?: RecordData[];
+  /** For a database without columns: the text columns the file's header makes. */
+  newColumns?: string[];
   /** False when the file itself can't be imported (missing or ambiguous columns, unreadable). */
   fileOk: boolean;
   validCount: number;
@@ -95,7 +97,7 @@ export function ImportScreen() {
           </Link>
         }
         title={t("import.title", { name: db.name })}
-        subtitle={t("import.help")}
+        subtitle={db.columns.length ? t("import.help") : t("import.noColumnsHelp")}
       />
 
       <Card className="space-y-4 p-6">
@@ -152,6 +154,9 @@ export function ImportScreen() {
         {result?.ok && (
           <p className="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-sm font-semibold text-emerald-800 ring-1 ring-emerald-100">{t("import.allMatch", { count: result.totalRows })}</p>
         )}
+        {result?.newColumns && result.newColumns.length > 0 && (
+          <p className="text-sm text-ink-muted">{t("import.newColumns", { count: result.newColumns.length, names: result.newColumns.join(", ") })}</p>
+        )}
         {preview && <ImportPreviewTable preview={preview} />}
         {result && result.ignored?.length > 0 && (
           <p className="text-xs text-ink-muted">{t("import.ignored", { count: result.ignored.length, names: result.ignored.join(", ") })}</p>
@@ -185,40 +190,49 @@ export function ImportScreen() {
         )}
       </Card>
 
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-6 py-4">
-          <h2 className="text-base font-bold">{t("import.expected")}</h2>
-          <a href={`/api/databases/${id}/template`} tabIndex={-1}>
-            <Button size="sm">
-              <IconDownload size={14} />
-              {t("import.template")}
-            </Button>
-          </a>
-        </div>
-        <table className="w-full text-sm">
-          <tbody>
-            {db.columns.map((c: Column) => (
-              <tr key={c.id} className="border-b border-line/70 last:border-0">
-                <td className="px-6 py-2.5 font-semibold">
-                  <span className="inline-flex items-center gap-2">
-                    <StatusDot tone={COLUMN_TYPE_TONE[c.type]} />
-                    {c.name}
-                    {c.required && <span className="text-accent">*</span>}
-                  </span>
-                </td>
-                <td className="px-3 py-2.5">
-                  <Chip tone={COLUMN_TYPE_TONE[c.type]}>{t(`columnTypes.${c.type}`)}</Chip>
-                </td>
-                <td className="px-6 py-2.5 text-ink-muted">
-                  {c.type === "select" ? t("import.oneOf", { options: c.options.join(", ") }) : t(`import.formats.${c.type}`)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="border-t border-line px-6 py-3 text-xs text-ink-muted">{t("import.requiredNote")}</p>
-      </Card>
+      {db.columns.length > 0 && <ExpectedColumns db={db} />}
     </div>
+  );
+}
+
+/** The columns a file must have, with their formats, and the template download. */
+function ExpectedColumns({ db }: { db: DatabaseDetail }) {
+  const { t } = useI18n();
+  const id = db.id;
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-6 py-4">
+        <h2 className="text-base font-bold">{t("import.expected")}</h2>
+        <a href={`/api/databases/${id}/template`} tabIndex={-1}>
+          <Button size="sm">
+            <IconDownload size={14} />
+            {t("import.template")}
+          </Button>
+        </a>
+      </div>
+      <table className="w-full text-sm">
+        <tbody>
+          {db.columns.map((c: Column) => (
+            <tr key={c.id} className="border-b border-line/70 last:border-0">
+              <td className="px-6 py-2.5 font-semibold">
+                <span className="inline-flex items-center gap-2">
+                  <StatusDot tone={COLUMN_TYPE_TONE[c.type]} />
+                  {c.name}
+                  {c.required && <span className="text-accent">*</span>}
+                </span>
+              </td>
+              <td className="px-3 py-2.5">
+                <Chip tone={COLUMN_TYPE_TONE[c.type]}>{t(`columnTypes.${c.type}`)}</Chip>
+              </td>
+              <td className="px-6 py-2.5 text-ink-muted">
+                {c.type === "select" ? t("import.oneOf", { options: c.options.join(", ") }) : t(`import.formats.${c.type}`)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="border-t border-line px-6 py-3 text-xs text-ink-muted">{t("import.requiredNote")}</p>
+    </Card>
   );
 }
 

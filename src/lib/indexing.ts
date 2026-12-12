@@ -158,15 +158,3 @@ export async function clearIndexRows(columnId: number) {
     if (!(res as unknown as { affectedRows: number }).affectedRows) return;
   }
 }
-
-/** Indexes the first indexable columns of a new database or column. Best effort: errors are ignored. */
-export async function autoIndex(cols: Pick<Column, "id" | "type" | "indexStatus">[]) {
-  for (const col of cols) {
-    if (col.indexStatus !== "none" || !isIndexable(col.type)) continue;
-    try {
-      await enableIndex(col.id);
-    } catch {
-      return; // over the per-database limit or an unindexable option list
-    }
-  }
-}

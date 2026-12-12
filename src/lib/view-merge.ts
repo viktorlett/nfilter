@@ -5,7 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { columns as columnsT, databases, records, viewColumns, views } from "@/db/schema";
 import { db, type Tx } from "./db";
 import { HttpError, notFound } from "./errors";
-import { autoIndex, jsonPath, refreshIndexRows } from "./indexing";
+import { jsonPath, refreshIndexRows } from "./indexing";
 import { matchColumn, missingOptions, planMerge, renameColumnRefs, type MergeRow, type MergeSkip } from "./merge-plan";
 import { getColumns, getView } from "./repo";
 import { slugifyKey } from "./values";
@@ -139,9 +139,5 @@ export async function mergeViewColumn(viewId: number, columnId: number, opts: { 
     await tx.update(databases).set({ updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(databases.id, view.databaseId));
     return { ...preview, databaseColumn: dbCol, written: writes.length, removedFromView: !!opts.removeFromView };
   });
-  if (result.case === "new") {
-    await autoIndex([result.databaseColumn]);
-    result.databaseColumn = (await getColumns(view.databaseId)).find((c) => c.id === result.databaseColumn.id)!;
-  }
   return result;
 }

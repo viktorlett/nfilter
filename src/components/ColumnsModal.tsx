@@ -1,8 +1,8 @@
 "use client";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { ColumnTypeControl } from "./ColumnTypeControl";
 import { ColumnRow, draftToInput, newDraftColumn, type DraftColumn } from "./ColumnBuilder";
-import { Badge, Button, ErrorText, Input, Modal } from "./ui";
+import { Button, ErrorText, Input, Modal } from "./ui";
 import { toast } from "./Toaster";
 import { api } from "@/lib/client";
 import type { Column, DatabaseDetail } from "@/lib/types";
@@ -14,18 +14,19 @@ export function ColumnsModal({
   onClose,
   db,
   onChanged,
+  onDeleteDatabase,
 }: {
   open: boolean;
   onClose: () => void;
   db: DatabaseDetail;
   onChanged: () => void;
+  /** Opens the delete confirmation (DeleteDatabaseModal). */
+  onDeleteDatabase: () => void;
 }) {
-  const router = useRouter();
   const { t } = useI18n();
   const [draft, setDraft] = useState<DraftColumn>(newDraftColumn());
   const [error, setError] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<number | "db" | null>(null);
-
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   async function run(fn: () => Promise<unknown>, success?: string) {
     setError("");
     try {
@@ -68,7 +69,7 @@ export function ColumnsModal({
                 defaultValue={c.name}
                 onBlur={(e) => e.target.value.trim() !== c.name && patch(c, { name: e.target.value.trim() })}
               />
-              <Badge>{t(`columnTypes.${c.type}`)}</Badge>
+              <ColumnTypeControl databaseId={db.id} column={c} onChanged={onChanged} />
               <code className="text-xs text-ink-faint">{`{{${c.key}}}`}</code>
               {c.type === "select" && (
                 <Input
@@ -167,21 +168,9 @@ export function ColumnsModal({
             <p className="font-semibold text-rose-700">{t("columns.deleteDatabase")}</p>
             <p className="text-ink-muted">{t("columns.deleteDatabaseHelp")}</p>
           </div>
-          {confirmDelete === "db" ? (
-            <Button
-              variant="danger"
-              onClick={async () => {
-                await api(`/api/databases/${db.id}`, { method: "DELETE" });
-                router.push("/");
-              }}
-            >
-              {t("columns.confirmDeleteDatabase", { name: db.name })}
-            </Button>
-          ) : (
-            <Button variant="danger" onClick={() => setConfirmDelete("db")}>
-              {t("columns.deleteDatabaseButton")}
-            </Button>
-          )}
+          <Button variant="danger" onClick={onDeleteDatabase}>
+            {t("columns.deleteDatabaseButton")}
+          </Button>
         </div>
       </div>
     </Modal>
