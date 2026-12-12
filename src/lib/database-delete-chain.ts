@@ -7,11 +7,12 @@
 // delete the views with their own data -> delete rows, columns and index rows -> delete the database.
 import { ChainHandler, linkChain } from "./chain";
 import { HttpError, notFound } from "./errors";
+import { isUuid } from "./uuid";
 
 export interface DeleteViewRef {
-  id: number;
+  id: string;
   name: string;
-  parentViewId: number | null;
+  parentViewId: string | null;
 }
 
 export interface DeletedViewData {
@@ -30,22 +31,22 @@ export interface DeletedRowData {
 /** Everything the chain reads and writes. Each method runs inside the caller's transaction. */
 export interface DeleteDatabaseStore {
   /** The database, locked until the transaction ends; null when it doesn't exist. */
-  lockDatabase(databaseId: number): Promise<{ id: number; name: string } | null>;
-  listViews(databaseId: number): Promise<DeleteViewRef[]>;
+  lockDatabase(databaseId: string): Promise<{ id: string; name: string } | null>;
+  listViews(databaseId: string): Promise<DeleteViewRef[]>;
   /** Actions (saved or sent) of the database that no view owns. */
-  countDatabaseActions(databaseId: number): Promise<number>;
+  countDatabaseActions(databaseId: string): Promise<number>;
   /** Actions (saved or sent) of each of these views; views without any may be left out. */
-  countViewActions(viewIds: number[]): Promise<{ viewId: number; actions: number }[]>;
+  countViewActions(viewIds: string[]): Promise<{ viewId: string; actions: number }[]>;
   /** Clears the "made from" link of every view that is a next step of one of these views; returns how many. */
-  unlinkViewSteps(viewIds: number[]): Promise<number>;
+  unlinkViewSteps(viewIds: string[]): Promise<number>;
   /** Deletes the views with their columns, cell values, forms and view templates. */
-  deleteViews(viewIds: number[]): Promise<DeletedViewData>;
+  deleteViews(viewIds: string[]): Promise<DeletedViewData>;
   /** Deletes the database's rows, columns, lookup index rows and pending index jobs. */
-  deleteRowsAndColumns(databaseId: number): Promise<DeletedRowData>;
-  deleteDatabase(databaseId: number): Promise<void>;
+  deleteRowsAndColumns(databaseId: string): Promise<DeletedRowData>;
+  deleteDatabase(databaseId: string): Promise<void>;
 }
 
-export type DeleteBlocker = { kind: "database"; actions: number } | { kind: "view"; viewId: number; name: string; actions: number };
+export type DeleteBlocker = { kind: "database"; actions: number } | { kind: "view"; viewId: string; name: string; actions: number };
 
 export interface DeleteDatabaseSummary extends DeletedViewData, DeletedRowData {
   /** View-to-view ("next step") links that were cleared. */
@@ -53,15 +54,15 @@ export interface DeleteDatabaseSummary extends DeletedViewData, DeletedRowData {
 }
 
 export interface DeleteDatabaseContext {
-  databaseId: number;
+  databaseId: string;
   store: DeleteDatabaseStore;
-  database: { id: number; name: string } | null;
+  database: { id: string; name: string } | null;
   views: DeleteViewRef[];
   blockers: DeleteBlocker[];
   deleted: DeleteDatabaseSummary;
 }
 
-export function newDeleteContext(databaseId: number, store: DeleteDatabaseStore): DeleteDatabaseContext {
+export function newDeleteContext(databaseId: string, store: DeleteDatabaseStore): DeleteDatabaseContext {
   return {
     databaseId,
     store,
@@ -178,7 +179,7 @@ export function parseDeleteBlockers(details: unknown): DeleteBlocker[] {
     const actions = Number(b?.actions);
     if (!Number.isInteger(actions) || actions <= 0) continue;
     if (b.kind === "database") out.push({ kind: "database", actions });
-    else if (b.kind === "view" && typeof b.name === "string" && Number.isInteger(b.viewId)) out.push({ kind: "view", viewId: b.viewId as number, name: b.name, actions });
+    else if (b.kind === "view" && typeof b.name === "string" && isUuid(b.viewId)) out.push({ kind: "view", viewId: b.viewId, name: b.name, actions });
   }
   return out;
 }

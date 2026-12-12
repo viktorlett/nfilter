@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { binSql, MISSING_ID } from "../helpers/ids";
 import { sql } from "drizzle-orm";
 import * as database from "@/app/api/databases/[id]/route";
 import * as views from "@/app/api/databases/[id]/views/route";
@@ -15,11 +16,11 @@ import { createUser, testUser } from "../helpers/auth";
 import { seedCustomers } from "../helpers/db";
 import { and, call, cond } from "../helpers/http";
 
-type Row = { id: number; data: Record<string, unknown> };
+type Row = { id: string; data: Record<string, unknown> };
 const SMS = { channel: "sms", recipientKey: "phone", body: "Hi {{full_name}}" };
 const count = async (table: string, where = "1=1") =>
   Number(((await db().execute(sql.raw(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`))) as unknown as [[{ n: number }]])[0][0].n);
-const del = (id: number, cookie?: string) => call(database.DELETE, { method: "DELETE", params: { id }, ...(cookie ? { cookie } : {}) });
+const del = (id: string, cookie?: string) => call(database.DELETE, { method: "DELETE", params: { id }, ...(cookie ? { cookie } : {}) });
 
 /**
  * Customers with three views: "Pro", "Pro step" (a next step made from Pro: a view-to-view link) and "Other".
@@ -28,7 +29,7 @@ const del = (id: number, cookie?: string) => call(database.DELETE, { method: "DE
 async function setup() {
   const id = await seedCustomers({ indexed: true }); // so there are index rows to delete
   const mk = (json: object) => call(views.POST, { method: "POST", params: { id }, json: { filter: and(), sorts: [], ...json } });
-  const pro = (await mk({ name: "Pro", filter: and(cond("plan", "equals", "Pro")) })).data.id as number;
+  const pro = (await mk({ name: "Pro", filter: and(cond("plan", "equals", "Pro")) })).data.id as string;
   await call(viewColumns.POST, { method: "POST", params: { viewId: pro }, json: { name: "Stage", type: "text" } });
   const rows = (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.records as Row[];
   const an = rows.find((r) => r.data.full_name === "An Nguyen")!.id;
@@ -40,27 +41,27 @@ async function setup() {
   });
   await call(templates.POST, { method: "POST", json: { name: "Pro only", viewId: pro, channel: "sms", body: "Hi" } });
   await call(templates.POST, { method: "POST", json: { name: "Workspace", channel: "sms", body: "Hi" } });
-  const step = (await mk({ name: "Pro step", fromViewId: pro })).data.id as number;
-  const other = (await mk({ name: "Other" })).data.id as number;
+  const step = (await mk({ name: "Pro step", fromViewId: pro })).data.id as string;
+  const other = (await mk({ name: "Other" })).data.id as string;
   return { id, pro, step, other };
 }
 
 /** Everything that belongs to the database, counted. */
-async function snapshot(id: number) {
-  const viewsOf = `SELECT id FROM nf_views WHERE database_id = ${id}`;
+async function snapshot(id: string) {
+  const viewsOf = `SELECT id FROM nf_views WHERE database_id = ${binSql(id)}`;
   const viewColsOf = `SELECT id FROM nf_view_columns WHERE view_id IN (${viewsOf})`;
-  const colsOf = `SELECT id FROM nf_columns WHERE database_id = ${id}`;
+  const colsOf = `SELECT id FROM nf_columns WHERE database_id = ${binSql(id)}`;
   return {
-    database: await count("nf_databases", `id = ${id}`),
-    views: await count("nf_views", `database_id = ${id}`),
+    database: await count("nf_databases", `id = ${binSql(id)}`),
+    views: await count("nf_views", `database_id = ${binSql(id)}`),
     viewColumns: await count("nf_view_columns", `view_id IN (${viewsOf})`),
     cellValues: await count("nf_view_cell_values", `column_id IN (${viewColsOf})`),
     forms: await count("nf_view_forms", `view_id IN (${viewsOf})`),
     templates: await count("nf_email_templates", `view_id IN (${viewsOf})`),
-    records: await count("records", `database_id = ${id}`),
-    columns: await count("nf_columns", `database_id = ${id}`),
+    records: await count("records", `database_id = ${binSql(id)}`),
+    columns: await count("nf_columns", `database_id = ${binSql(id)}`),
     index: await count("record_index", `column_id IN (${colsOf})`),
-    runs: await count("action_runs", `database_id = ${id}`),
+    runs: await count("action_runs", `database_id = ${binSql(id)}`),
   };
 }
 
@@ -72,7 +73,7 @@ describe("DELETE /api/databases/:id", () => {
     expect(full.index).toBeGreaterThan(0);
     const keep = await seedCustomers(); // another database in the same workspace is untouched
     const keepBefore = await snapshot(keep);
-    expect(await count("nf_views", `parent_view_id = ${pro}`)).toBe(1);
+    expect(await count("nf_views", `parent_view_id = ${binSql(pro)}`)).toBe(1);
 
     const res = await del(id);
     expect(res.status).toBe(200);
@@ -171,6 +172,6 @@ describe("DELETE /api/databases/:id", () => {
 
   it("answers 400 for a bad id and 404 for a missing one", async () => {
     expect((await call(database.DELETE, { method: "DELETE", params: { id: "abc" } })).status).toBe(400);
-    expect((await del(999)).status).toBe(404);
+    expect((await del(MISSING_ID)).status).toBe(404);
   });
 });

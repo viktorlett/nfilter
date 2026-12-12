@@ -8,8 +8,8 @@ export const TEST_PASSWORD = "correct horse battery";
 let hash: Promise<string> | undefined;
 
 export interface TestUser {
-  userId: number;
-  workspaceId: number;
+  userId: string;
+  workspaceId: string;
   email: string;
   /** Cookie header value that signs requests in as this user. */
   cookie: string;
@@ -34,7 +34,7 @@ export async function createUser(emailInput: string, opts: { name?: string; work
 }
 
 /** Signs an existing user in again (a second session), optionally starting in a given workspace. */
-export async function sessionFor(userId: number, workspaceId: number | null = null): Promise<string> {
+export async function sessionFor(userId: string, workspaceId: string | null = null): Promise<string> {
   return `${SESSION_COOKIE}=${await createSession(userId, workspaceId)}`;
 }
 

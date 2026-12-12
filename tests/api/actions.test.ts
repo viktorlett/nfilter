@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as views from "@/app/api/databases/[id]/views/route";
 import * as actions from "@/app/api/views/[viewId]/actions/route";
 import * as view from "@/app/api/views/[viewId]/route";
@@ -23,7 +24,7 @@ afterEach(() => {
 async function seedView(filter = and(cond("plan", "is_any_of", ["Pro", "Enterprise"]))) {
   const id = await seedCustomers();
   const v = await call(views.POST, { method: "POST", params: { id }, json: { name: "Paid", filter, sorts: [] } });
-  return { id, viewId: v.data.id as number };
+  return { id, viewId: v.data.id as string };
 }
 
 const EMAIL = { channel: "email", recipientKey: "email", subject: "Hi {{full_name}}", body: "Your plan is {{plan}}" };
@@ -103,7 +104,7 @@ describe("POST /api/views/:viewId/actions", () => {
 
   it("returns 404 for a missing view", async () => {
     await seedCustomers();
-    expect((await call(actions.POST, { method: "POST", params: { viewId: 999 }, json: EMAIL })).status).toBe(404);
+    expect((await call(actions.POST, { method: "POST", params: { viewId: MISSING_ID }, json: EMAIL })).status).toBe(404);
   });
 });
 
@@ -165,7 +166,7 @@ describe("outbox", () => {
   });
 
   it("returns 404 for an unknown run", async () => {
-    expect((await call(run.GET, { params: { runId: 12345 } })).status).toBe(404);
+    expect((await call(run.GET, { params: { runId: MISSING_ID } })).status).toBe(404);
   });
 });
 
@@ -251,7 +252,7 @@ describe("large runs", () => {
     const all = await call(query.POST, { method: "POST", params: { id: started.data.databaseId }, json: { filter: and(cond("plan", "equals", "Free")), pageSize: 500 } });
     const done = all.data.records.slice(0, 100);
     await db().insert(actionMessages).values(
-      done.map((r: { id: number; data: { email: string } }) => ({ runId, recordId: r.id, recipient: r.data.email, status: "sent" as const, body: "Hello" })),
+      done.map((r: { id: string; data: { email: string } }) => ({ runId, recordId: r.id, recipient: r.data.email, status: "sent" as const, body: "Hello" })),
     );
     const send = vi.spyOn(mockProvider, "send");
     await runPendingJobs();

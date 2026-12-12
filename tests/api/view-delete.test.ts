@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { binSql, MISSING_ID } from "../helpers/ids";
+import { uuidSql } from "@/lib/uuid-sql";
+import { eq, sql } from "drizzle-orm";
+import { actionRuns, jobs } from "@/db/schema";
 import * as database from "@/app/api/databases/[id]/route";
 import * as views from "@/app/api/databases/[id]/views/route";
 import * as query from "@/app/api/databases/[id]/records/query/route";
@@ -20,7 +23,7 @@ import { and, call, cond } from "../helpers/http";
 
 afterEach(() => vi.restoreAllMocks());
 
-type Row = { id: number; data: Record<string, unknown> };
+type Row = { id: string; data: Record<string, unknown> };
 const SMS = { channel: "sms", recipientKey: "phone", body: "Hi {{full_name}}" };
 const count = async (table: string, where = "1=1") =>
   Number(((await db().execute(sql.raw(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`))) as unknown as [[{ n: number }]])[0][0].n);
@@ -32,8 +35,8 @@ const count = async (table: string, where = "1=1") =>
 async function setup() {
   const id = await seedCustomers();
   const mk = (name: string, filter = and()) => call(views.POST, { method: "POST", params: { id }, json: { name, filter, sorts: [] } });
-  const pro = (await mk("Pro", and(cond("plan", "equals", "Pro")))).data.id as number;
-  const other = (await mk("Other")).data.id as number;
+  const pro = (await mk("Pro", and(cond("plan", "equals", "Pro")))).data.id as string;
+  const other = (await mk("Other")).data.id as string;
   const rows = (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.records as Row[];
   const an = rows.find((r) => r.data.full_name === "An Nguyen")!.id;
   for (const v of [pro, other]) {
@@ -74,10 +77,10 @@ describe("deleting a view", () => {
     expect(res.data).toEqual({ deleted: { viewColumns: 1, cellValues: 1, forms: 1, templates: 1, drafts: 1, runs: 1, messages: 2 } });
 
     // Gone: every row that belonged to the view.
-    expect(await count("nf_views", `id = ${pro}`)).toBe(0);
-    expect(await count("nf_view_columns", `view_id = ${pro}`)).toBe(0);
+    expect(await count("nf_views", `id = ${binSql(pro)}`)).toBe(0);
+    expect(await count("nf_view_columns", `view_id = ${binSql(pro)}`)).toBe(0);
     expect(await count("nf_view_forms")).toBe(0);
-    expect(await count("nf_email_templates", `view_id = ${pro}`)).toBe(0);
+    expect(await count("nf_email_templates", `view_id = ${binSql(pro)}`)).toBe(0);
     expect(await count("action_runs")).toBe(0);
     expect(await count("action_messages")).toBe(0);
     expect(await count("jobs", "type = 'action.run'")).toBe(0);
@@ -87,11 +90,11 @@ describe("deleting a view", () => {
     // Kept: database rows and columns, the other view and its data, workspace templates.
     expect(await count("records")).toBe(before.records);
     expect(await count("nf_columns")).toBe(before.columns);
-    expect(await count("nf_view_columns", `view_id = ${other}`)).toBe(1);
+    expect(await count("nf_view_columns", `view_id = ${binSql(other)}`)).toBe(1);
     expect(await count("nf_view_cell_values")).toBe(1);
     expect((await call(templates.GET)).data.map((t: { name: string }) => t.name).sort()).toEqual([`T ${other}`, "Workspace"]);
     const detail = (await call(database.GET, { params: { id } })).data;
-    expect(detail.views.map((v: { id: number }) => v.id)).toEqual([other]);
+    expect(detail.views.map((v: { id: string }) => v.id)).toEqual([other]);
     expect((await call(runs.GET)).data).toEqual([]);
 
     // A second delete, or a read, finds nothing.
@@ -101,21 +104,21 @@ describe("deleting a view", () => {
 
   it("refuses while a send of the view is in progress, and deletes nothing", async () => {
     const { pro } = await setup();
-    await db().execute(sql`UPDATE action_runs SET status = 'running' WHERE view_id = ${pro} AND status <> 'draft'`);
+    await db().execute(sql`UPDATE action_runs SET status = 'running' WHERE view_id = ${uuidSql(pro)} AND status <> 'draft'`);
     expect((await call(impact.GET, { params: { viewId: pro } })).data.activeRuns).toBe(1);
     const res = await call(view.DELETE, { method: "DELETE", params: { viewId: pro } });
     expect(res.status).toBe(409);
     expect(res.data.error).toMatch(/send in progress/);
-    expect(await count("nf_views", `id = ${pro}`)).toBe(1);
+    expect(await count("nf_views", `id = ${binSql(pro)}`)).toBe(1);
     expect(await count("action_runs")).toBe(2);
     expect(await count("nf_view_forms")).toBe(1);
   });
 
   it("removes a queued send's job with the view once it is no longer running", async () => {
     const { pro } = await setup();
-    const runId = Number(((await db().execute(sql`SELECT id FROM action_runs WHERE status = 'completed'`)) as unknown as [[{ id: number }]])[0][0].id);
-    await db().execute(sql`INSERT INTO jobs (type, payload, status) VALUES ('action.run', JSON_OBJECT('runId', ${runId}), 'failed')`);
-    await db().execute(sql`INSERT INTO jobs (type, payload, status) VALUES ('action.run', JSON_OBJECT('runId', ${runId + 1000}), 'failed')`);
+    const [{ id: runId }] = await db().select({ id: actionRuns.id }).from(actionRuns).where(eq(actionRuns.status, "completed"));
+    await db().insert(jobs).values({ type: "action.run", payload: { runId }, status: "failed" });
+    await db().insert(jobs).values({ type: "action.run", payload: { runId: MISSING_ID }, status: "failed" });
     expect((await call(view.DELETE, { method: "DELETE", params: { viewId: pro } })).status).toBe(200);
     expect(await count("jobs")).toBe(1); // only the job of a run that isn't this view's
   });
@@ -125,6 +128,6 @@ describe("deleting a view", () => {
     const intruder = await createUser("intruder@example.com");
     expect((await call(impact.GET, { params: { viewId: pro }, cookie: intruder.cookie })).status).toBe(404);
     expect((await call(view.DELETE, { method: "DELETE", params: { viewId: pro }, cookie: intruder.cookie })).status).toBe(404);
-    expect(await count("nf_views", `id = ${pro}`)).toBe(1);
+    expect(await count("nf_views", `id = ${binSql(pro)}`)).toBe(1);
   });
 });

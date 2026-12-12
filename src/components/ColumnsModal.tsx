@@ -26,7 +26,7 @@ export function ColumnsModal({
   const { t } = useI18n();
   const [draft, setDraft] = useState<DraftColumn>(newDraftColumn());
   const [error, setError] = useState("");
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   async function run(fn: () => Promise<unknown>, success?: string) {
     setError("");
     try {

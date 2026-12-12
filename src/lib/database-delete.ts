@@ -36,7 +36,7 @@ export function mysqlDeleteStore(tx: Tx): DeleteDatabaseStore {
         .from(actionRuns)
         .where(inArray(actionRuns.viewId, viewIds))
         .groupBy(actionRuns.viewId);
-      return rows.map((r) => ({ viewId: Number(r.viewId), actions: Number(r.n) }));
+      return rows.map((r) => ({ viewId: r.viewId!, actions: Number(r.n) }));
     },
 
     async unlinkViewSteps(viewIds) {
@@ -58,7 +58,7 @@ export function mysqlDeleteStore(tx: Tx): DeleteDatabaseStore {
       if (colIds.length) {
         await tx
           .delete(jobs)
-          .where(and(eq(jobs.type, "index.build"), ne(jobs.status, "running"), inArray(sql`CAST(JSON_EXTRACT(${jobs.payload}, '$.columnId') AS UNSIGNED)`, colIds)));
+          .where(and(eq(jobs.type, "index.build"), ne(jobs.status, "running"), inArray(sql`JSON_UNQUOTE(JSON_EXTRACT(${jobs.payload}, '$.columnId'))`, colIds)));
         await tx.delete(recordIndex).where(inArray(recordIndex.columnId, colIds));
       }
       const deletedRecords = affected(await tx.delete(records).where(eq(records.databaseId, databaseId)));
@@ -73,7 +73,7 @@ export function mysqlDeleteStore(tx: Tx): DeleteDatabaseStore {
 }
 
 /** Runs the delete chain for the database in one transaction and says what was deleted. */
-export async function deleteDatabaseWithData(databaseId: number): Promise<{ deleted: DeleteDatabaseSummary }> {
+export async function deleteDatabaseWithData(databaseId: string): Promise<{ deleted: DeleteDatabaseSummary }> {
   return db().transaction(async (tx) => {
     const ctx = newDeleteContext(databaseId, mysqlDeleteStore(tx));
     await buildDeleteDatabaseChain().handle(ctx);

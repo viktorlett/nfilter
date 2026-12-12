@@ -7,19 +7,19 @@ import { db } from "./db";
 import { badRequest, conflict, forbidden, notFound } from "./errors";
 
 export interface WorkspaceSummary {
-  id: number;
+  id: string;
   name: string;
   role: Role;
 }
 
 export interface Member {
-  userId: number;
+  userId: string;
   email: string;
   name: string;
   role: Role;
 }
 
-export async function listWorkspaces(userId: number): Promise<WorkspaceSummary[]> {
+export async function listWorkspaces(userId: string): Promise<WorkspaceSummary[]> {
   return db()
     .select({ id: workspaces.id, name: workspaces.name, role: workspaceMembers.role })
     .from(workspaceMembers)
@@ -40,7 +40,7 @@ export async function createWorkspace(session: Session, name: string): Promise<W
 }
 
 /** Makes `workspaceId` the session's current workspace. 404 unless the user is a member. */
-export async function switchWorkspace(session: Session, workspaceId: number) {
+export async function switchWorkspace(session: Session, workspaceId: string) {
   const [m] = await db()
     .select({ role: workspaceMembers.role })
     .from(workspaceMembers)
@@ -58,7 +58,7 @@ export function requireOwner(auth: Auth) {
   if (auth.role !== "owner") throw forbidden("Only a workspace owner can do this");
 }
 
-export async function listMembers(workspaceId: number): Promise<Member[]> {
+export async function listMembers(workspaceId: string): Promise<Member[]> {
   return db()
     .select({ userId: users.id, email: users.email, name: users.name, role: workspaceMembers.role })
     .from(workspaceMembers)
@@ -81,7 +81,7 @@ export async function addMember(auth: Auth, email: string, role: Role): Promise<
   return { userId: user.id, email: user.email, name: user.name, role };
 }
 
-async function ownerCount(workspaceId: number): Promise<number> {
+async function ownerCount(workspaceId: string): Promise<number> {
   const [{ n }] = await db()
     .select({ n: count() })
     .from(workspaceMembers)
@@ -90,7 +90,7 @@ async function ownerCount(workspaceId: number): Promise<number> {
 }
 
 /** Changes a member's role. Owners only; the last owner can't be demoted. */
-export async function setMemberRole(auth: Auth, userId: number, role: Role) {
+export async function setMemberRole(auth: Auth, userId: string, role: Role) {
   requireOwner(auth);
   const member = (await listMembers(auth.workspaceId)).find((m) => m.userId === userId);
   if (!member) throw notFound("Member not found");
@@ -104,7 +104,7 @@ export async function setMemberRole(auth: Auth, userId: number, role: Role) {
 }
 
 /** Removes a member. Owners can remove anyone; anyone can remove themselves (leave). The last owner can't leave. */
-export async function removeMember(auth: Auth, userId: number) {
+export async function removeMember(auth: Auth, userId: string) {
   if (userId !== auth.user.id) requireOwner(auth);
   const member = (await listMembers(auth.workspaceId)).find((m) => m.userId === userId);
   if (!member) throw notFound("Member not found");

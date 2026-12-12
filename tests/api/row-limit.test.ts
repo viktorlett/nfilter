@@ -13,12 +13,12 @@ import { createUser } from "../helpers/auth";
 import { seedCustomers } from "../helpers/db";
 import { and, call, cond } from "../helpers/http";
 
-type Row = { id: number; data: Record<string, unknown> };
+type Row = { id: string; data: Record<string, unknown> };
 // Lifetime value: Chi 9800.5, An 1200, Giang 450, Binh 0, Dung null.
 const BY_VALUE = [{ columnKey: "lifetime_value", direction: "desc" as const }];
 const names = (rows: Row[]) => rows.map((r) => r.data.full_name);
-const mkView = (id: number, json: object) => call(views.POST, { method: "POST", params: { id }, json: { filter: and(), sorts: [], ...json } });
-const q = (id: number, json: object) => call(query.POST, { method: "POST", params: { id }, json });
+const mkView = (id: string, json: object) => call(views.POST, { method: "POST", params: { id }, json: { filter: and(), sorts: [], ...json } });
+const q = (id: string, json: object) => call(query.POST, { method: "POST", params: { id }, json });
 
 describe.each([true, false])("row limit (indexed: %s)", (indexed) => {
   it("keeps the first N rows in sort order, with total, count and paging to match", async () => {

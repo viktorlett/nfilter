@@ -79,6 +79,12 @@ describe("POST /api/databases/:id/records/query", () => {
 });
 ```
 
+Ids are UUID strings. For a missing resource use `MISSING_ID` from `tests/helpers/ids.ts` (a valid UUID that no
+row has; an integer or other non-UUID id is a 400, not a 404). In unit tests build ids with `tid(n)` from the same
+file. In hand-written SQL in tests pass ids with `uuidSql(id)` (`src/lib/uuid-sql.ts`) inside Drizzle's `sql`, or
+`binSql(id)` inside a plain SQL string. `tests/api/tenancy.test.ts` also checks every route's path ids answer
+400 when malformed and 404 when missing.
+
 For every endpoint cover: the success response (status + body shape), each validation error (400),
 missing resources (404), and the side effect read back through another endpoint (e.g. after DELETE, GET returns 404).
 For filters, compare against the same predicate run in JavaScript over `CUSTOMERS` (see `records.test.ts`).

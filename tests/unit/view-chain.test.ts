@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { combineFilters, splitFilter, stepDelta, viewChain } from "@/lib/view-chain";
 import type { FilterGroup } from "@/lib/types";
 
@@ -55,25 +56,25 @@ describe("stepDelta", () => {
 
 describe("viewChain", () => {
   const views = [
-    { id: 1, name: "Leads", parentViewId: null },
-    { id: 2, name: "Replied", parentViewId: 1 },
-    { id: 3, name: "Booked", parentViewId: 2 },
-    { id: 4, name: "Orphan", parentViewId: 99 },
+    { id: tid(1), name: "Leads", parentViewId: null },
+    { id: tid(2), name: "Replied", parentViewId: tid(1) },
+    { id: tid(3), name: "Booked", parentViewId: tid(2) },
+    { id: tid(4), name: "Orphan", parentViewId: tid(99) },
   ];
 
   it("lists the steps from the first one down to the view", () => {
-    expect(viewChain(views, 3).chain.map((v) => v.name)).toEqual(["Leads", "Replied", "Booked"]);
-    expect(viewChain(views, 1)).toEqual({ chain: [views[0]], more: false });
+    expect(viewChain(views, tid(3)).chain.map((v) => v.name)).toEqual(["Leads", "Replied", "Booked"]);
+    expect(viewChain(views, tid(1))).toEqual({ chain: [views[0]], more: false });
   });
 
   it("stops at a missing parent, keeps the nearest steps past the limit, and survives a loop", () => {
-    expect(viewChain(views, 4).chain.map((v) => v.name)).toEqual(["Orphan"]);
-    expect(viewChain(views, 3, 2)).toEqual({ chain: [views[1], views[2]], more: true });
+    expect(viewChain(views, tid(4)).chain.map((v) => v.name)).toEqual(["Orphan"]);
+    expect(viewChain(views, tid(3), 2)).toEqual({ chain: [views[1], views[2]], more: true });
     const loop = [
-      { id: 1, name: "A", parentViewId: 2 },
-      { id: 2, name: "B", parentViewId: 1 },
+      { id: tid(1), name: "A", parentViewId: tid(2) },
+      { id: tid(2), name: "B", parentViewId: tid(1) },
     ];
-    expect(viewChain(loop, 1).chain.map((v) => v.name)).toEqual(["B", "A"]);
-    expect(viewChain(views, 42).chain).toEqual([]);
+    expect(viewChain(loop, tid(1)).chain.map((v) => v.name)).toEqual(["B", "A"]);
+    expect(viewChain(views, tid(42)).chain).toEqual([]);
   });
 });

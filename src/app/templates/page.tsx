@@ -11,7 +11,7 @@ import { api } from "@/lib/client";
 import { useI18n } from "@/i18n/client";
 import { CHANNELS, type Channel, type MessageTemplate, type View } from "@/lib/types";
 
-type Draft = { id: number | null; name: string; channel: Channel; subject: string; body: string; viewId: number | null; formId: number | null };
+type Draft = { id: string | null; name: string; channel: Channel; subject: string; body: string; viewId: string | null; formId: string | null };
 
 /** Message templates of the workspace: list, create, edit, duplicate and delete. */
 export default function TemplatesPage() {
@@ -19,7 +19,7 @@ export default function TemplatesPage() {
   const [templates, setTemplates] = useState<MessageTemplate[] | null>(null);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const load = useCallback(() => api<MessageTemplate[]>("/api/templates").then(setTemplates, (e) => setError(e.message)), []);
   useEffect(() => {
@@ -189,7 +189,7 @@ function TemplateEditor({ draft, onClose, onSaved }: { draft: Draft; onClose: ()
           view.forms.length > 0 && (
             <label className="block">
               <Label hint={t("templates.formHint")}>{t("templates.form")}</Label>
-              <Select className="w-full" value={d.formId ?? ""} onChange={(e) => setD({ ...d, formId: e.target.value ? Number(e.target.value) : null })}>
+              <Select className="w-full" value={d.formId ?? ""} onChange={(e) => setD({ ...d, formId: e.target.value || null })}>
                 <option value="">{t("templates.noForm")}</option>
                 {view.forms.map((f) => (
                   <option key={f.id} value={f.id}>

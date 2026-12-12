@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { columnsForView, mergeViewData, stripColumnRefs } from "@/lib/view-columns";
 import type { Column, FilterGroup } from "@/lib/types";
 
 const col = (key: string, extra: Partial<Column> = {}): Column => ({
-  id: 1,
-  databaseId: 1,
+  id: tid(1),
+  databaseId: tid(1),
   name: key,
   key,
   type: "text",
@@ -49,18 +50,18 @@ describe("columnsForView", () => {
   it("puts the view's own columns after the database's, and none without a view", () => {
     const base = [col("name"), col("plan")];
     expect(columnsForView(base, null)).toBe(base);
-    expect(columnsForView(base, { columns: [col("stage", { viewId: 3 })] }).map((x) => x.key)).toEqual(["name", "plan", "stage"]);
+    expect(columnsForView(base, { columns: [col("stage", { viewId: tid(3) })] }).map((x) => x.key)).toEqual(["name", "plan", "stage"]);
   });
 });
 
 describe("mergeViewData", () => {
   it("folds view values into data and drops viewData", () => {
-    const merged = mergeViewData({ id: 1, createdAt: "", data: { name: "An" }, viewData: { stage: "Won" } });
-    expect(merged).toEqual({ id: 1, createdAt: "", data: { name: "An", stage: "Won" } });
+    const merged = mergeViewData({ id: tid(1), createdAt: "", data: { name: "An" }, viewData: { stage: "Won" } });
+    expect(merged).toEqual({ id: tid(1), createdAt: "", data: { name: "An", stage: "Won" } });
   });
 
   it("returns a record without view values unchanged", () => {
-    const r = { id: 1, createdAt: "", data: { name: "An" } };
+    const r = { id: tid(1), createdAt: "", data: { name: "An" } };
     expect(mergeViewData(r)).toBe(r);
   });
 });

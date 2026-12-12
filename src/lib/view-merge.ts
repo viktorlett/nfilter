@@ -10,14 +10,16 @@ import { matchColumn, missingOptions, planMerge, renameColumnRefs, type MergeRow
 import { getColumns, getView } from "./repo";
 import { slugifyKey } from "./values";
 import type { CellValue, Column, View } from "./types";
+import { bytesToUuid } from "./uuid";
+import { uuidSql } from "./uuid-sql";
 
 const BATCH = 500;
 
 export interface MergePreview {
   /** "new": a database column is added; "conflict": the database already has a column with this key or name. */
   case: "new" | "conflict";
-  column: { id: number; name: string; type: Column["type"] };
-  target: { id: number; key: string; name: string; type: Column["type"] } | null;
+  column: { id: string; name: string; type: Column["type"] };
+  target: { id: string; key: string; name: string; type: Column["type"] } | null;
   /** View values (non-empty cells). */
   values: number;
   filled: number;
@@ -39,17 +41,17 @@ export interface MergeResult extends MergePreview {
 
 type Ex = Pick<Tx, "execute">;
 
-async function loadRows(ex: Ex, columnId: number, targetKey: string | null): Promise<MergeRow[]> {
+async function loadRows(ex: Ex, columnId: string, targetKey: string | null): Promise<MergeRow[]> {
   // As JSON text, parsed here, so a value never changes type on the way (e.g. the text "123").
   const current = targetKey ? sql`CAST(JSON_EXTRACT(r.data, ${jsonPath(targetKey)}) AS CHAR)` : sql`NULL`;
   const [rows] = (await ex.execute(sql`SELECT v.record_id AS recordId, CAST(v.value AS CHAR) AS value, ${current} AS current
     FROM nf_view_cell_values v JOIN records r ON r.id = v.record_id
-    WHERE v.column_id = ${columnId} ORDER BY v.record_id`)) as unknown as [{ recordId: number; value: string | null; current: string | null }[]];
+    WHERE v.column_id = ${uuidSql(columnId)} ORDER BY v.record_id`)) as unknown as [{ recordId: Buffer; value: string | null; current: string | null }[]];
   const parse = (v: string | null) => (v === null ? null : JSON.parse(v));
-  return rows.map((r) => ({ recordId: Number(r.recordId), value: parse(r.value) as CellValue, current: parse(r.current) }));
+  return rows.map((r) => ({ recordId: bytesToUuid(r.recordId), value: parse(r.value) as CellValue, current: parse(r.current) }));
 }
 
-async function plan(ex: Ex, view: View, columnId: number) {
+async function plan(ex: Ex, view: View, columnId: string) {
   const vcol = view.columns.find((c) => c.id === columnId);
   if (!vcol) throw notFound("Column not found");
   const dbCols = await getColumns(view.databaseId);
@@ -75,7 +77,7 @@ async function plan(ex: Ex, view: View, columnId: number) {
 }
 
 /** What merging the view column would do, without changing anything. */
-export async function previewMerge(viewId: number, columnId: number): Promise<MergePreview> {
+export async function previewMerge(viewId: string, columnId: string): Promise<MergePreview> {
   return (await plan(db(), await getView(viewId), columnId)).preview;
 }
 
@@ -86,7 +88,7 @@ export async function previewMerge(viewId: number, columnId: number): Promise<Me
  * kept, except that missing select options are added. With `removeFromView` the view column goes afterwards and
  * the view's filter and sorts point at the database column instead.
  */
-export async function mergeViewColumn(viewId: number, columnId: number, opts: { force?: boolean; removeFromView?: boolean } = {}): Promise<MergeResult> {
+export async function mergeViewColumn(viewId: string, columnId: string, opts: { force?: boolean; removeFromView?: boolean } = {}): Promise<MergeResult> {
   const view = await getView(viewId);
   const result = await db().transaction(async (tx) => {
     // One merge of a column at a time: a second one waits here, then finds the values already in place.
@@ -122,14 +124,14 @@ export async function mergeViewColumn(viewId: number, columnId: number, opts: { 
       const batch = writes.slice(i, i + BATCH);
       const ids = batch.map((w) => w.recordId);
       const cases = sql.join(
-        batch.map((w) => sql`WHEN ${w.recordId} THEN CAST(${JSON.stringify(w.value)} AS JSON)`),
+        batch.map((w) => sql`WHEN ${uuidSql(w.recordId)} THEN CAST(${JSON.stringify(w.value)} AS JSON)`),
         sql` `,
       );
       await tx
         .update(records)
         .set({ data: sql`JSON_SET(${records.data}, ${jsonPath(dbCol.key)}, CASE ${records.id} ${cases} END)` })
         .where(and(eq(records.databaseId, view.databaseId), inArray(records.id, ids)));
-      await refreshIndexRows(tx, [dbCol], sql`${records.databaseId} = ${view.databaseId} AND ${inArray(records.id, ids)}`);
+      await refreshIndexRows(tx, [dbCol], and(eq(records.databaseId, view.databaseId), inArray(records.id, ids))!);
     }
 
     if (opts.removeFromView) {

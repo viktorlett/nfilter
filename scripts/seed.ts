@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import mysql from "mysql2/promise";
 import * as schema from "../src/db/schema";
 import type { FilterGroup, RecordData, SortRule } from "../src/lib/types";
+import { normalizeUuid } from "../src/lib/uuid";
 
 loadEnvConfig(process.cwd());
 
@@ -78,8 +79,12 @@ type SeedTx = Parameters<Parameters<ReturnType<typeof drizzle<typeof schema>>["t
  * The workspace to put the sample in: SEED_WORKSPACE_ID, else the oldest workspace. With none, creates
  * "My workspace"; the first account to sign up takes it over, or the oldest account owns it if one exists.
  */
-async function seedWorkspace(tx: SeedTx): Promise<number> {
-  if (process.env.SEED_WORKSPACE_ID) return Number(process.env.SEED_WORKSPACE_ID);
+async function seedWorkspace(tx: SeedTx): Promise<string> {
+  if (process.env.SEED_WORKSPACE_ID) {
+    const id = normalizeUuid(process.env.SEED_WORKSPACE_ID);
+    if (!id) throw new Error("SEED_WORKSPACE_ID must be a workspace id (a UUID)");
+    return id;
+  }
   const [first] = await tx.select({ id: schema.workspaces.id }).from(schema.workspaces).orderBy(asc(schema.workspaces.id)).limit(1);
   if (first) return first.id;
   const [{ id }] = await tx.insert(schema.workspaces).values({ name: "My workspace" }).$returningId();
@@ -114,7 +119,7 @@ async function main() {
     return id;
   });
   await conn.end();
-  console.log(`Created sample database #${id} with ${rows.length} rows and ${VIEWS.length} views.`);
+  console.log(`Created sample database ${id} with ${rows.length} rows and ${VIEWS.length} views.`);
 }
 
 main().catch((e) => {

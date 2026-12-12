@@ -13,7 +13,7 @@ interface RetypeReport {
   rows: number;
   changed: number;
   problemCount: number;
-  problems: { recordId: number; value: CellValue; error: string }[];
+  problems: { recordId: string; value: CellValue; error: string }[];
   viewsChanged: number;
   conditionsRemoved: number;
 }
@@ -22,7 +22,7 @@ interface RetypeReport {
  * The column's type, as a menu. Picking another type first checks the existing values (a dry run) and shows
  * what will happen; the change is made only after the user confirms.
  */
-export function ColumnTypeControl({ databaseId, column, onChanged }: { databaseId: number; column: Column; onChanged: () => void }) {
+export function ColumnTypeControl({ databaseId, column, onChanged }: { databaseId: string; column: Column; onChanged: () => void }) {
   const { t } = useI18n();
   const [check, setCheck] = useState<RetypeReport | null>(null);
   const [options, setOptions] = useState("");

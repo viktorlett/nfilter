@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { ChainHandler, linkChain } from "@/lib/chain";
 import {
   blockedMessage,
@@ -65,7 +66,7 @@ function fakeStore(opts: { exists?: boolean; views?: DeleteViewRef[]; dbActions?
     },
     async countViewActions(ids) {
       calls.push(`countViewActions:${ids.join(",")}`);
-      return Object.entries(opts.viewActions ?? {}).map(([viewId, actions]) => ({ viewId: Number(viewId), actions }));
+      return Object.entries(opts.viewActions ?? {}).map(([viewId, actions]) => ({ viewId: tid(Number(viewId)), actions }));
     },
     async unlinkViewSteps(ids) {
       calls.push(`unlinkViewSteps:${ids.join(",")}`);
@@ -88,13 +89,13 @@ function fakeStore(opts: { exists?: boolean; views?: DeleteViewRef[]; dbActions?
 
 const WRITES = /^(unlinkViewSteps|deleteViews|deleteRowsAndColumns|deleteDatabase)/;
 const VIEWS: DeleteViewRef[] = [
-  { id: 1, name: "Pro", parentViewId: null },
-  { id: 2, name: "Pro step", parentViewId: 1 },
-  { id: 3, name: "Other", parentViewId: null },
+  { id: tid(1), name: "Pro", parentViewId: null },
+  { id: tid(2), name: "Pro step", parentViewId: tid(1) },
+  { id: tid(3), name: "Other", parentViewId: null },
 ];
 
 async function run(store: DeleteDatabaseStore) {
-  const ctx = newDeleteContext(7, store);
+  const ctx = newDeleteContext(tid(7), store);
   await buildDeleteDatabaseChain().handle(ctx);
   return ctx;
 }
@@ -129,9 +130,9 @@ describe("delete database chain", () => {
       "lockDatabase",
       "listViews",
       "countDatabaseActions",
-      "countViewActions:1,2,3",
-      "unlinkViewSteps:1,2,3",
-      "deleteViews:1,2,3",
+      `countViewActions:${[1, 2, 3].map(tid).join(",")}`,
+      `unlinkViewSteps:${[1, 2, 3].map(tid).join(",")}`,
+      `deleteViews:${[1, 2, 3].map(tid).join(",")}`,
       "deleteRowsAndColumns",
       "deleteDatabase",
     ]);
@@ -169,8 +170,8 @@ describe("delete database chain", () => {
     expect(e.details).toEqual({
       reason: "has_actions",
       blockers: [
-        { kind: "view", viewId: 2, name: "Pro step", actions: 1 },
-        { kind: "view", viewId: 3, name: "Other", actions: 4 },
+        { kind: "view", viewId: tid(2), name: "Pro step", actions: 1 },
+        { kind: "view", viewId: tid(3), name: "Other", actions: 4 },
       ],
     });
     expect(calls.filter((c) => WRITES.test(c))).toEqual([]);
@@ -185,20 +186,20 @@ describe("delete database chain", () => {
 
   it("guards only note blockers; the refusal comes from refuse-if-blocked", async () => {
     const { store } = fakeStore({ views: VIEWS, dbActions: 3, viewActions: { 1: 2 } });
-    const ctx = newDeleteContext(7, store);
+    const ctx = newDeleteContext(tid(7), store);
     ctx.views = VIEWS;
     await new DatabaseActionsGuard().handle(ctx);
     await new ViewActionsGuard().handle(ctx);
     expect(ctx.blockers).toEqual([
       { kind: "database", actions: 3 },
-      { kind: "view", viewId: 1, name: "Pro", actions: 2 },
+      { kind: "view", viewId: tid(1), name: "Pro", actions: 2 },
     ]);
   });
 });
 
 describe("blockedMessage", () => {
   it("names the database and every blocker", () => {
-    expect(blockedMessage("CRM", [{ kind: "view", viewId: 1, name: "VIP", actions: 1 }])).toBe(
+    expect(blockedMessage("CRM", [{ kind: "view", viewId: tid(1), name: "VIP", actions: 1 }])).toBe(
       "Can't delete “CRM”: view “VIP” has 1 action. A database source with actions can't be deleted.",
     );
   });
@@ -208,7 +209,7 @@ describe("parseDeleteBlockers", () => {
   it("keeps well-formed blockers", () => {
     const blockers = [
       { kind: "database", actions: 2 },
-      { kind: "view", viewId: 4, name: "VIP", actions: 1 },
+      { kind: "view", viewId: tid(4), name: "VIP", actions: 1 },
     ];
     expect(parseDeleteBlockers({ reason: "has_actions", blockers })).toEqual(blockers);
   });
@@ -225,8 +226,8 @@ describe("parseDeleteBlockers", () => {
   it("drops malformed entries", () => {
     expect(
       parseDeleteBlockers({
-        blockers: [{ kind: "database", actions: 0 }, { kind: "view", name: "x", actions: 1 }, { kind: "other", actions: 1 }, null, { kind: "view", viewId: 1, name: "ok", actions: 2 }],
+        blockers: [{ kind: "database", actions: 0 }, { kind: "view", name: "x", actions: 1 }, { kind: "other", actions: 1 }, null, { kind: "view", viewId: tid(1), name: "ok", actions: 2 }],
       }),
-    ).toEqual([{ kind: "view", viewId: 1, name: "ok", actions: 2 }]);
+    ).toEqual([{ kind: "view", viewId: tid(1), name: "ok", actions: 2 }]);
   });
 });

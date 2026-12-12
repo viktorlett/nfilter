@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as me from "@/app/api/auth/me/route";
 import * as switchWs from "@/app/api/auth/workspace/route";
 import * as dbs from "@/app/api/databases/route";
@@ -62,7 +63,7 @@ describe("members", () => {
       ["colleague@example.com", "member"],
     ]);
     const theirs = await call(dbs.GET, { cookie: m.cookie });
-    expect(theirs.data.map((d: { id: number }) => d.id)).toEqual([id]);
+    expect(theirs.data.map((d: { id: string }) => d.id)).toEqual([id]);
     const who = await call(me.GET, { cookie: m.cookie });
     // Listed by workspace id: the test user's (older) first, then their own.
     expect(who.data.workspaces.map((w: { role: string }) => w.role)).toEqual(["member", "owner"]);
@@ -97,7 +98,7 @@ describe("members", () => {
     expect((await call(member.PATCH, { method: "PATCH", params: { userId: m.userId }, json: { role: "owner" } })).status).toBe(200);
     expect((await call(member.PATCH, { method: "PATCH", params: { userId: testUser().userId }, json: { role: "member" } })).status).toBe(200);
     expect((await call(members.GET)).data.map((x: { role: string }) => x.role)).toEqual(["member", "owner"]);
-    expect((await call(member.PATCH, { method: "PATCH", params: { userId: 9999 }, json: { role: "owner" }, cookie: m.cookie })).status).toBe(404);
+    expect((await call(member.PATCH, { method: "PATCH", params: { userId: MISSING_ID }, json: { role: "owner" }, cookie: m.cookie })).status).toBe(404);
   });
 
   it("removes a member, who then loses access", async () => {
@@ -106,7 +107,7 @@ describe("members", () => {
     expect((await call(member.DELETE, { method: "DELETE", params: { userId: m.userId } })).status).toBe(204);
     // Their session falls back to their own workspace, which doesn't hold the database.
     const theirs = await call(dbs.GET, { cookie: m.cookie });
-    expect(theirs.data.map((d: { id: number }) => d.id)).not.toContain(id);
+    expect(theirs.data.map((d: { id: string }) => d.id)).not.toContain(id);
     expect((await call(me.GET, { cookie: m.cookie })).data.workspace.id).toBe(m.workspaceId);
   });
 

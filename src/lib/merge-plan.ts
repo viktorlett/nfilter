@@ -19,7 +19,7 @@ export function missingOptions(target: Pick<Column, "type" | "options">, source:
 const isEmpty = (v: unknown) => v === null || v === undefined || v === "";
 
 export interface MergeRow {
-  recordId: number;
+  recordId: string;
   /** The view's value. */
   value: CellValue;
   /** The row's current value in the database column (undefined when the column is new). */
@@ -27,14 +27,14 @@ export interface MergeRow {
 }
 
 export interface MergeSkip {
-  recordId: number;
+  recordId: string;
   value: CellValue;
   error: string;
 }
 
 export interface MergePlan {
   /** Values to write, already in the database column's format. */
-  writes: { recordId: number; value: CellValue }[];
+  writes: { recordId: string; value: CellValue }[];
   /** Rows whose database value was empty and gets the view's value. */
   filled: number;
   /** Rows whose database value was different and is replaced. */

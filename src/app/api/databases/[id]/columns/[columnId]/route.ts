@@ -1,5 +1,5 @@
 import { assertDatabase } from "@/lib/access";
-import { body, handler, intParam } from "@/lib/api";
+import { body, handler, idParam } from "@/lib/api";
 import { retypeColumn } from "@/lib/column-retype";
 import { deleteColumn, updateColumn } from "@/lib/repo";
 import { updateColumnInput } from "@/lib/schemas";
@@ -11,9 +11,9 @@ import { updateColumnInput } from "@/lib/schemas";
  * `?dryRun=1` (with `type`) changes nothing and answers what would happen: { retype }.
  */
 export const PATCH = handler(async (req, p, auth) => {
-  await assertDatabase(auth, intParam(p.id));
-  const databaseId = intParam(p.id);
-  const columnId = intParam(p.columnId, "column id");
+  await assertDatabase(auth, idParam(p.id));
+  const databaseId = idParam(p.id);
+  const columnId = idParam(p.columnId, "column id");
   const { type, invalidValues, ...rest } = await body(req, updateColumnInput);
   const dryRun = new URL(req.url).searchParams.get("dryRun") === "1";
   if (!type) {
@@ -27,7 +27,7 @@ export const PATCH = handler(async (req, p, auth) => {
 });
 
 export const DELETE = handler(async (_req, p, auth) => {
-  await assertDatabase(auth, intParam(p.id));
-  await deleteColumn(intParam(p.id), intParam(p.columnId, "column id"));
+  await assertDatabase(auth, idParam(p.id));
+  await deleteColumn(idParam(p.id), idParam(p.columnId, "column id"));
   return new Response(null, { status: 204 });
 });

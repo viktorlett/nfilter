@@ -1,6 +1,14 @@
 import { z } from "zod";
+import { isUuid } from "./uuid";
 import { DATABASE_DESCRIPTION_MAX, DATABASE_NAME_MAX } from "./database-meta";
 import { CHANNELS, COLUMN_TYPES, FORM_PROVIDERS, MAX_ROW_LIMIT, type FilterGroup, type FilterNode } from "./types";
+
+/** An id in a request body: a UUID, lowercased (src/lib/uuid.ts). */
+export const idSchema = z
+  .string({ error: "Must be an id" })
+  .trim()
+  .refine(isUuid, "Must be a valid id")
+  .transform((v) => v.toLowerCase());
 
 export const columnInput = z
   .object({
@@ -110,7 +118,7 @@ export const queryInput = z.object({
   /** true returns just the count, so the grid can show rows before the count is ready */
   countOnly: z.boolean().default(false),
   /** read the rows for a saved view of this database: its own columns can be used and come back in `viewData` */
-  viewId: z.number().int().positive().optional(),
+  viewId: idSchema.optional(),
   /** only the first N rows of the filter in sort order (a view's row limit, saved or being edited) */
   limit: rowLimit.optional(),
 });
@@ -126,7 +134,7 @@ export const viewInput = z.object({
 
 /** A new view; with fromViewId it is the next step of that view (`filter` is then only this step's conditions). */
 export const newViewInput = viewInput.extend({
-  fromViewId: z.number().int().positive().optional(),
+  fromViewId: idSchema.optional(),
   carryColumns: z.boolean().optional(),
   copyValues: z.boolean().optional(),
 });
@@ -139,7 +147,7 @@ export const updateViewInput = viewInput.partial().extend({
 export const recordInput = z.object({ data: z.record(z.string(), z.unknown()) });
 
 const cellInput = z.object({
-  recordId: z.number().int().positive(),
+  recordId: idSchema,
   columnKey: z.string().min(1),
   value: z.unknown(),
 });
@@ -157,7 +165,7 @@ export const actionInput = z.object({
   /** The action's name; defaults to the template's name or "<Channel> to <view>". */
   name: z.string().trim().max(191).optional(),
   /** The template the message was taken from. */
-  templateId: z.number().int().positive().optional().nullable(),
+  templateId: idSchema.optional().nullable(),
 });
 
 // ---------- forms and templates ----------
@@ -190,16 +198,16 @@ export const templateInput = z
     subject: z.string().trim().max(500).optional().nullable(),
     body: z.string().trim().min(1, "Message is required").max(20000),
     /** null or missing: for the whole workspace; set: only for this view */
-    viewId: z.number().int().positive().optional().nullable(),
+    viewId: idSchema.optional().nullable(),
     /** A form of that view for {{form_link}} */
-    formId: z.number().int().positive().optional().nullable(),
+    formId: idSchema.optional().nullable(),
   })
   .refine((t) => t.channel !== "email" || !!t.subject?.trim(), { message: "Email subject is required", path: ["subject"] });
 export const updateTemplateInput = z.object({
   name: z.string().trim().min(1).max(191).optional(),
   subject: z.string().trim().max(500).optional().nullable(),
   body: z.string().trim().min(1).max(20000).optional(),
-  formId: z.number().int().positive().optional().nullable(),
+  formId: idSchema.optional().nullable(),
 });
 
 // ---------- accounts and workspaces ----------
@@ -215,7 +223,7 @@ export const signUpInput = z.object({
 
 export const logInInput = z.object({ email: z.string().trim().max(191), password: z.string().max(200) });
 
-export const switchWorkspaceInput = z.object({ workspaceId: z.number().int().positive() });
+export const switchWorkspaceInput = z.object({ workspaceId: idSchema });
 
 export const workspaceInput = z.object({ name: z.string().trim().min(1, "Workspace name is required").max(191) });
 

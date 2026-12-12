@@ -1,5 +1,5 @@
 import { assertDatabase } from "@/lib/access";
-import { handler, intParam } from "@/lib/api";
+import { handler, idParam } from "@/lib/api";
 import { MAX_COLUMNS } from "@/lib/column-type";
 import { parseCsvForDatabase, readCsvHeader } from "@/lib/csv";
 import { badRequest } from "@/lib/errors";
@@ -28,8 +28,8 @@ const MAX_BYTES = 20 * 1024 * 1024;
  * goes ahead (not on a dry run or a refusal). `newColumns` lists their names; their types can be changed later.
  */
 export const POST = handler(async (req, p, auth) => {
-  await assertDatabase(auth, intParam(p.id));
-  const id = intParam(p.id);
+  await assertDatabase(auth, idParam(p.id));
+  const id = idParam(p.id);
   const db = await getDatabase(id);
   const form = await req.formData().catch(() => null);
   const file = form?.get("file");

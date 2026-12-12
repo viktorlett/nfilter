@@ -45,6 +45,8 @@ API tests need a database whose name ends in `_test` (all its tables are dropped
 
 ```bash
 mysql -u root -p -e "CREATE DATABASE nfilter_test; GRANT ALL ON nfilter_test.* TO 'nfilter'@'localhost';"
+# tests/api/uuid-migration.test.ts creates and drops a second database next to it to test migration 0012:
+mysql -u root -p -e "GRANT ALL ON nfilter_uuid_migration_test.* TO 'nfilter'@'localhost';"
 ```
 
 Override the connection with `TEST_DATABASE_URL` in `.env.local`. Every change must come with unit and API tests;
@@ -59,7 +61,7 @@ The schema lives in `src/db/schema.ts` (Drizzle). Migrations are generated SQL f
 npm run db:generate -- --name add_something   # writes drizzle/000N_add_something.sql
 npm run db:migrate                            # applies pending migrations
 npm run db:studio                             # browse the data in Drizzle Studio
-npm run db:backup -- ~/nfilter-backup.sql     # mysqldump of DATABASE_URL (set MYSQLDUMP if it is not on PATH)
+npm run db:backup -- ~/nfilter-backup.sql     # SQL dump of DATABASE_URL: mysqldump if installed, else a built-in dump
 ```
 
 The core data tables carry the `nf_` prefix: `nf_databases`, `nf_columns`, `nf_views`, `nf_view_columns` and
@@ -70,6 +72,36 @@ data is kept. `tests/unit/table-names.test.ts` fails if source code uses an old 
 
 Commit the generated files in `drizzle/` with the schema change. The API tests build the test database from
 these migrations and fail if they don't match `src/db/schema.ts`.
+
+### Ids are UUIDv7
+
+Every id (users, workspaces, databases, columns, rows, views, forms, templates, runs, messages, jobs) is a
+[UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7) made by the app (`src/lib/uuid.ts`), stored as
+`BINARY(16)` and shown everywhere else (API, URLs, job payloads) as the 36-character lowercase string. Ids can't
+be guessed or counted, which backs up the workspace checks in `src/lib/access.ts` (those are still what stops
+reading another workspace's data). Being time-ordered, new rows go to the end of each primary key like an
+auto-increment id did, and rows still sort in the order they were added.
+
+- `uuid()` in `src/db/schema.ts` is a Drizzle custom type: `eq`, `inArray`, inserts and selects take and return
+  strings. Raw `sql` doesn't know a value is an id, so pass ids there through `uuidSql(id)` (`src/lib/uuid-sql.ts`).
+- Route params go through `idParam()` (`src/lib/api.ts`) and body fields through `idSchema` (`src/lib/schemas.ts`):
+  anything that isn't a UUID, old integer ids included, is a 400; a valid id that isn't in the workspace is a 404.
+
+**Upgrading an existing database** (migration `0012_uuid_primary_keys`, hand-written): it keeps every row. Each
+table gets a UUIDv7 built from the row's `created_at` and its old id (so rows keep their order), every foreign key
+column is filled by joining its parent, ids inside job payloads become UUID strings (queued jobs whose target no
+longer exists are marked failed), and the outbox keeps `record_id` NULL for rows deleted before. `record_index`
+is derived data: it is emptied and every indexed column is rebuilt by a background job (filters read the JSON
+until the rebuild is done). Old links like `/databases/12` stop working. To upgrade:
+
+```bash
+npm run db:backup -- ~/nfilter-before-uuid.sql   # the swap can't be undone without it
+# stop the app and the worker, then
+npm run db:migrate
+```
+
+Each table is rebuilt a few times, so allow a few minutes per million rows. Try it on a copy first.
+`tests/api/uuid-migration.test.ts` runs it against a database full of old-style rows and checks every link.
 
 User data in a row is not a SQL column: each row's values are a JSON document, so adding a column to a user's
 database needs no migration. Filters on those values are built with Drizzle's `sql` template in `src/lib/filters.ts`.

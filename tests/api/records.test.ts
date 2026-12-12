@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as records from "@/app/api/databases/[id]/records/route";
 import * as record from "@/app/api/databases/[id]/records/[recordId]/route";
 import * as bulkDelete from "@/app/api/databases/[id]/records/delete/route";
@@ -10,7 +11,7 @@ import type { RecordData } from "@/lib/types";
 type Row = RecordData & Record<string, any>;
 const names = (rows: Row[]) => rows.map((r) => r.full_name).sort();
 
-async function queryNames(id: number, filter: object) {
+async function queryNames(id: string, filter: object) {
   const res = await call(query.POST, { method: "POST", params: { id }, json: { filter } });
   expect(res.status).toBe(200);
   expect(res.data.total).toBe(res.data.records.length);
@@ -119,15 +120,15 @@ describe("record create / update / delete", () => {
 
   it("returns 404 when updating a row of another database", async () => {
     const id = await seedCustomers();
-    const res = await call(record.PATCH, { method: "PATCH", params: { id, recordId: 99999 }, json: { data: { plan: "Pro" } } });
+    const res = await call(record.PATCH, { method: "PATCH", params: { id, recordId: MISSING_ID }, json: { data: { plan: "Pro" } } });
     expect(res.status).toBe(404);
   });
 
   it("deletes one row and many rows", async () => {
     const id = await seedCustomers();
-    const ids = (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.records.map((r: { id: number }) => r.id);
+    const ids = (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.records.map((r: { id: string }) => r.id);
     expect((await call(record.DELETE, { method: "DELETE", params: { id, recordId: ids[0] } })).status).toBe(204);
-    const bulk = await call(bulkDelete.POST, { method: "POST", params: { id }, json: { ids: [ids[1], ids[2], 99999] } });
+    const bulk = await call(bulkDelete.POST, { method: "POST", params: { id }, json: { ids: [ids[1], ids[2], MISSING_ID] } });
     expect(bulk.data).toEqual({ deleted: 2 });
     expect((await call(query.POST, { method: "POST", params: { id }, json: {} })).data.total).toBe(2);
   });

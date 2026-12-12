@@ -9,7 +9,7 @@ export const POST = publicHandler(async (req) => {
   const { email, password } = await body(req, logInInput);
   const key = normalizeEmail(email);
   if (isLocked(key)) throw new HttpError(429, "Too many failed attempts. Try again in 15 minutes.");
-  let userId: number;
+  let userId: string;
   try {
     userId = await logIn(email, password);
   } catch (e) {

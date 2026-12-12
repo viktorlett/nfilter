@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { uuidSql } from "@/lib/uuid-sql";
+import { MISSING_ID } from "../helpers/ids";
 import { sql } from "drizzle-orm";
 import * as databases from "@/app/api/databases/route";
 import * as database from "@/app/api/databases/[id]/route";
@@ -15,7 +17,7 @@ import type { Column, RecordData } from "@/lib/types";
 import { createUser, testUser } from "../helpers/auth";
 import { and, call, cond, csvForm } from "../helpers/http";
 
-type Row = { id: number; data: RecordData };
+type Row = { id: string; data: RecordData };
 
 /** A database like a fresh CSV import: every column is text. */
 async function seedText(rows: RecordData[] = ROWS, opts: { required?: boolean } = {}) {
@@ -33,10 +35,10 @@ const ROWS: RecordData[] = [
   { name: "Chi", age: null, email: null, phone: null, joined: null, plan: "Pro", vip: null },
 ];
 
-const columnsOf = async (id: number) => (await call(database.GET, { params: { id } })).data.columns as Column[];
-const colId = async (id: number, key: string) => (await columnsOf(id)).find((c) => c.key === key)!.id;
-const rowsOf = async (id: number) => ((await call(query.POST, { method: "POST", params: { id }, json: { pageSize: 50 } })).data.records as Row[]).map((r) => r.data);
-const retype = async (id: number, key: string, json: object, url = "/") =>
+const columnsOf = async (id: string) => (await call(database.GET, { params: { id } })).data.columns as Column[];
+const colId = async (id: string, key: string) => (await columnsOf(id)).find((c) => c.key === key)!.id;
+const rowsOf = async (id: string) => ((await call(query.POST, { method: "POST", params: { id }, json: { pageSize: 50 } })).data.records as Row[]).map((r) => r.data);
+const retype = async (id: string, key: string, json: object, url = "/") =>
   call(column.PATCH, { method: "PATCH", url, params: { id, columnId: await colId(id, key) }, json });
 
 describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
@@ -126,8 +128,8 @@ describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
   it("removes saved view conditions that no longer fit, and the view still works", async () => {
     const id = await seedText();
     const mk = (name: string, filter: object) => call(views.POST, { method: "POST", params: { id }, json: { name, filter, sorts: [{ columnKey: "age", direction: "asc" }] } });
-    const v = (await mk("Young", and(cond("age", "starts_with", "4"), cond("name", "contains", "a")))).data.id as number;
-    const step = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Step", fromViewId: v, filter: and(), sorts: [] } })).data.id as number;
+    const v = (await mk("Young", and(cond("age", "starts_with", "4"), cond("name", "contains", "a")))).data.id as string;
+    const step = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Step", fromViewId: v, filter: and(), sorts: [] } })).data.id as string;
 
     const res = await retype(id, "age", { type: "number" });
     expect(res.data.retype).toMatchObject({ viewsChanged: 2, conditionsRemoved: 2 });
@@ -151,7 +153,7 @@ describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
     expect(res.data.retype.indexStatus).toBe("building");
     await runPendingJobs();
     expect((await columnsOf(id)).find((c) => c.key === "age")!.indexStatus).toBe("ready");
-    const rows = (await db().execute(sql`SELECT num FROM record_index WHERE column_id = ${await colId(id, "age")} ORDER BY record_id`)) as unknown as [{ num: string | null }[]];
+    const rows = (await db().execute(sql`SELECT num FROM record_index WHERE column_id = ${uuidSql(await colId(id, "age"))} ORDER BY record_id`)) as unknown as [{ num: string | null }[]];
     expect(rows[0].map((r) => (r.num === null ? null : Number(r.num)))).toEqual([42, 7, null]);
     const gt = await call(query.POST, { method: "POST", params: { id }, json: { filter: and(cond("age", "gte", "7")) } });
     expect(gt.data.total).toBe(2);
@@ -171,7 +173,7 @@ describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
     const res = await retype(id, "vip", { type: "boolean" });
     expect(res.data.retype.indexStatus).toBe("none");
     expect((await columnsOf(id)).find((c) => c.key === "vip")!.indexStatus).toBe("none");
-    expect(Number(((await db().execute(sql`SELECT COUNT(*) AS n FROM record_index WHERE column_id = ${await colId(id, "vip")}`)) as unknown as [[{ n: number }]])[0][0].n)).toBe(0);
+    expect(Number(((await db().execute(sql`SELECT COUNT(*) AS n FROM record_index WHERE column_id = ${uuidSql(await colId(id, "vip"))}`)) as unknown as [[{ n: number }]])[0][0].n)).toBe(0);
   });
 
   it("changes the name in the same request", async () => {
@@ -190,7 +192,7 @@ describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
   it("answers 400 for an unknown type, 404 for a missing column and 404 for another workspace", async () => {
     const id = await seedText();
     expect((await retype(id, "age", { type: "money" })).status).toBe(400);
-    expect((await call(column.PATCH, { method: "PATCH", params: { id, columnId: 99999 }, json: { type: "number" } })).status).toBe(404);
+    expect((await call(column.PATCH, { method: "PATCH", params: { id, columnId: MISSING_ID }, json: { type: "number" } })).status).toBe(404);
     const other = await createUser("other@example.com");
     const res = await call(column.PATCH, { method: "PATCH", params: { id, columnId: await colId(id, "age") }, json: { type: "number" }, cookie: other.cookie });
     expect(res.status).toBe(404);
@@ -200,7 +202,7 @@ describe("PATCH /api/databases/:id/columns/:columnId with a type", () => {
 
 describe("importing into a database without columns", () => {
   const CSV = "Name,Age,Email,email,\nAn,42,an@example.com,a2@example.com,x\nBinh,,binh@example.com,,\n";
-  const empty = async () => (await call(databases.POST, { method: "POST", json: { name: "Fresh" } })).data.id as number;
+  const empty = async () => (await call(databases.POST, { method: "POST", json: { name: "Fresh" } })).data.id as string;
 
   it("previews the header columns on a dry run without making them", async () => {
     const id = await empty();

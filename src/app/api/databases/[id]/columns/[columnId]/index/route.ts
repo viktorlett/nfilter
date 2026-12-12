@@ -1,13 +1,13 @@
 import { assertDatabase } from "@/lib/access";
 import type { Auth } from "@/lib/auth";
-import { handler, intParam } from "@/lib/api";
+import { handler, idParam } from "@/lib/api";
 import { disableIndex, enableIndex } from "@/lib/indexing";
 import { getColumns } from "@/lib/repo";
 import { notFound } from "@/lib/errors";
 
 async function column(p: Record<string, string>, auth: Auth) {
-  await assertDatabase(auth, intParam(p.id));
-  const col = (await getColumns(intParam(p.id))).find((c) => c.id === intParam(p.columnId, "column id"));
+  await assertDatabase(auth, idParam(p.id));
+  const col = (await getColumns(idParam(p.id))).find((c) => c.id === idParam(p.columnId, "column id"));
   if (!col) throw notFound("Column not found");
   return col;
 }

@@ -33,6 +33,7 @@ import * as members from "@/app/api/workspaces/members/route";
 import * as viewImpact from "@/app/api/views/[viewId]/impact/route";
 import * as viewMerge from "@/app/api/views/[viewId]/columns/[columnId]/merge/route";
 import { createUser } from "../helpers/auth";
+import { MISSING_ID } from "../helpers/ids";
 import { seedCustomers } from "../helpers/db";
 import { and, call, cond, csvForm, type CallOptions } from "../helpers/http";
 
@@ -55,14 +56,14 @@ async function fixture() {
   const tpl = await call(templates.POST, { method: "POST", json: { name: "Hello", channel: "sms", body: "Hi {{full_name}}", subject: null, viewId: v.data.id } });
   return {
     id,
-    formId: form.data.id as number,
-    draftId: draft.data.id as number,
-    templateId: tpl.data.id as number,
-    viewId: v.data.id as number,
-    runId: r.data.id as number,
-    columnId: db.data.columns[0].id as number,
-    recordId: rows.data.records[0].id as number,
-    viewColumnId: vc.data.id as number,
+    formId: form.data.id as string,
+    draftId: draft.data.id as string,
+    templateId: tpl.data.id as string,
+    viewId: v.data.id as string,
+    runId: r.data.id as string,
+    columnId: db.data.columns[0].id as string,
+    recordId: rows.data.records[0].id as string,
+    viewColumnId: vc.data.id as string,
   };
 }
 
@@ -161,6 +162,22 @@ describe("tenant isolation", () => {
       const o = opts.body ? { ...opts, body: csvForm("Email,Q\nan@example.com,Hacked\n") } : opts;
       const res = await call(h, { ...o, cookie: intruder.cookie });
       expect(res.status, name).toBe(404);
+    }
+    await expectUntouched(f);
+  });
+
+  it("every route answers 400 for an id that isn't a UUID (old integer ids too) and 404 for one that doesn't exist", async () => {
+    const f = await fixture();
+    for (const [name, h, opts] of routes(f)) {
+      for (const key of Object.keys(opts.params ?? {})) {
+        for (const [bad, status] of [["1", 400], ["abc", 400], [`${f.id}x`, 400], [MISSING_ID, 404]] as const) {
+          const o = opts.body ? { ...opts, body: csvForm("Email,Q\nan@example.com,Hacked\n") } : opts;
+          const res = await call(h, { ...o, params: { ...o.params, [key]: bad } });
+          // Deleting a row is idempotent: a row id that isn't there is already deleted (the database is still checked).
+          const expected = name === "DELETE record" && key === "recordId" && bad === MISSING_ID ? 204 : status;
+          expect(res.status, `${name} with ${key}=${bad}`).toBe(expected);
+        }
+      }
     }
     await expectUntouched(f);
   });

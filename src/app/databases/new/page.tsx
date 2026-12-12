@@ -32,7 +32,7 @@ export default function NewDatabasePage() {
     setError("");
     setSaving(true);
     try {
-      const { id } = await api<{ id: number }>("/api/databases", {
+      const { id } = await api<{ id: string }>("/api/databases", {
         method: "POST",
         json: { name, description, columns: columns.filter((c) => c.name.trim()).map(draftToInput) },
       });

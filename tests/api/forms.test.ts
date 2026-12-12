@@ -17,13 +17,13 @@ import { and, call, cond, csvForm } from "../helpers/http";
 afterEach(() => vi.restoreAllMocks());
 
 const GOOGLE = "https://docs.google.com/forms/d/e/1FAIpQLSf_abc/viewform";
-type Row = { id: number; data: Record<string, unknown>; viewData?: Record<string, unknown> };
+type Row = { id: string; data: Record<string, unknown>; viewData?: Record<string, unknown> };
 
 /** Customers with a "Pro and Enterprise" view (An, Chi, Dung, Giang) and one Google form matched by email. */
 async function setup(form: object = {}) {
   const id = await seedCustomers();
   const viewId = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Paid", filter: and(cond("plan", "is_any_of", ["Pro", "Enterprise"])), sorts: [] } }))
-    .data.id as number;
+    .data.id as string;
   const created = await call(forms.POST, {
     method: "POST",
     params: { viewId },
@@ -32,10 +32,10 @@ async function setup(form: object = {}) {
   return { id, viewId, form: created.data };
 }
 
-const viewRows = async (id: number, viewId: number) =>
+const viewRows = async (id: string, viewId: string) =>
   (await call(query.POST, { method: "POST", params: { id }, json: { viewId, pageSize: 50 } })).data.records as Row[];
 const byName = (rows: Row[], name: string) => rows.find((r) => r.data.full_name === name)!;
-const importCsv = (viewId: number, formId: number, csv: string, q = "") =>
+const importCsv = (viewId: string, formId: string, csv: string, q = "") =>
   call(responses.POST, { method: "POST", url: `/?${q}`, params: { viewId, formId }, body: csvForm(csv) });
 const push = (token: string, json: object) => call(webhook.POST, { method: "POST", params: { token }, json, cookie: null });
 
@@ -74,7 +74,7 @@ describe("view forms", () => {
   it("edits and deletes a form; other views can't reach it", async () => {
     const { id, viewId, form } = await setup();
     const other = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Other", filter: and(), sorts: [] } })).data.id;
-    const patch = (v: number, json: object) => call(formRoute.PATCH, { method: "PATCH", params: { viewId: v, formId: form.id }, json });
+    const patch = (v: string, json: object) => call(formRoute.PATCH, { method: "PATCH", params: { viewId: v, formId: form.id }, json });
     expect((await patch(viewId, { name: "NPS", provider: "microsoft", formUrl: "https://forms.office.com/r/abc", prefill: {} })).data).toMatchObject({
       name: "NPS",
       key: "feedback",

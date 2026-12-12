@@ -26,7 +26,7 @@ type ProviderStatus = Record<Channel, { provider: string; ready: boolean; error:
 type ActionModalProps = {
   open: boolean;
   onClose: () => void;
-  databaseId: number;
+  databaseId: string;
   view: View;
   columns: Column[];
   total: number;
@@ -129,7 +129,7 @@ function SendForm({
   const [body, setBody] = useState(draft?.config.body ?? "");
   const [dedupe, setDedupe] = useState(draft?.config.dedupe ?? true);
   // The saved action being edited; Save updates it and Send sends it.
-  const [draftId, setDraftId] = useState<number | null>(draft?.id ?? null);
+  const [draftId, setDraftId] = useState<string | null>(draft?.id ?? null);
   const [drafts, setDrafts] = useState<ActionRun[]>([]);
   const [savingDraft, setSavingDraft] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -142,8 +142,8 @@ function SendForm({
 
   // Templates: picking one fills subject and body; edits stay local until "Update template".
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
-  const [templateId, setTemplateId] = useState<number | null>(draft?.templateId ?? null);
-  const [saving, setSaving] = useState<null | { name: string; scope: "view" | "workspace"; formId: number | null }>(null);
+  const [templateId, setTemplateId] = useState<string | null>(draft?.templateId ?? null);
+  const [saving, setSaving] = useState<null | { name: string; scope: "view" | "workspace"; formId: string | null }>(null);
   // The action's name, shown in the outbox. Picking a template suggests its name until the user types one.
   const [name, setName] = useState(draft?.name ?? "");
   const [nameTyped, setNameTyped] = useState(!!draft);
@@ -159,7 +159,7 @@ function SendForm({
     loadDrafts();
   }, [loadDrafts]);
 
-  function openDraft(id: number | null) {
+  function openDraft(id: string | null) {
     setDraftId(id);
     const d = drafts.find((x) => x.id === id);
     setName(d?.name ?? "");
@@ -209,7 +209,7 @@ function SendForm({
     [sample, view.forms, picked],
   );
 
-  function pickTemplate(id: number | null) {
+  function pickTemplate(id: string | null) {
     setTemplateId(id);
     const tpl = templates.find((x) => x.id === id);
     if (!nameTyped) setName(tpl?.name ?? "");
@@ -333,7 +333,7 @@ function SendForm({
       {drafts.length > 0 && (
         <label className="block">
           <Label>{t("actions.savedActions")}</Label>
-          <Select className="w-full" value={draftId ?? ""} onChange={(e) => openDraft(e.target.value ? Number(e.target.value) : null)}>
+          <Select className="w-full" value={draftId ?? ""} onChange={(e) => openDraft(e.target.value || null)}>
             <option value="">{t("actions.newAction")}</option>
             {drafts.map((d) => (
               <option key={d.id} value={d.id}>
@@ -359,7 +359,7 @@ function SendForm({
       <div className="flex flex-wrap items-end gap-2 rounded-2xl bg-surface-muted p-3">
         <label className="block min-w-48 flex-1">
           <Label>{t("templates.use")}</Label>
-          <Select className="w-full" value={templateId ?? ""} onChange={(e) => pickTemplate(e.target.value ? Number(e.target.value) : null)}>
+          <Select className="w-full" value={templateId ?? ""} onChange={(e) => pickTemplate(e.target.value || null)}>
             <option value="">{templates.length ? t("templates.none") : t("templates.noneSaved")}</option>
             {templates.map((x) => (
               <option key={x.id} value={x.id}>
@@ -394,7 +394,7 @@ function SendForm({
                 className="h-9"
                 aria-label={t("templates.form")}
                 value={saving.formId ?? ""}
-                onChange={(e) => setSaving({ ...saving, formId: e.target.value ? Number(e.target.value) : null })}
+                onChange={(e) => setSaving({ ...saving, formId: e.target.value || null })}
               >
                 <option value="">{t("templates.noForm")}</option>
                 {view.forms.map((f) => (

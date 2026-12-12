@@ -9,6 +9,7 @@ import type { Column, FilterGroup, FilterNode, RowScope, SortRule } from "./type
 import { operatorSpec } from "./types";
 import { badRequest } from "./errors";
 import { KEY_RE } from "./values";
+import { uuidSql } from "./uuid-sql";
 
 const MAX_DEPTH = 4;
 
@@ -24,7 +25,7 @@ function jsonPath(key: string): SQL {
  */
 function rawValue(col: Column): SQL {
   if (col.viewId !== undefined) {
-    return sql`(SELECT vcv.value FROM nf_view_cell_values vcv WHERE vcv.column_id = ${col.id} AND vcv.record_id = ${records.id})`;
+    return sql`(SELECT vcv.value FROM nf_view_cell_values vcv WHERE vcv.column_id = ${uuidSql(col.id)} AND vcv.record_id = ${records.id})`;
   }
   return sql`JSON_EXTRACT(${records.data}, ${jsonPath(col.key)})`;
 }
@@ -45,7 +46,7 @@ const DATE_OPS = { equals: "=", before: "<", after: ">", on_or_before: "<=", on_
  * be answered from the index; the caller then falls back to the JSON version.
  */
 function compileIndexed(col: Column, node: Extract<FilterNode, { type: "condition" }>, values: string[], v: string): SQL | undefined {
-  const inIndex = (cond: SQL) => sql`${records.id} IN (SELECT ri.record_id FROM record_index ri WHERE ri.column_id = ${col.id} AND ${cond})`;
+  const inIndex = (cond: SQL) => sql`${records.id} IN (SELECT ri.record_id FROM record_index ri WHERE ri.column_id = ${uuidSql(col.id)} AND ${cond})`;
   const op = node.operator;
 
   if (op === "is_empty") return inIndex(col.type === "number" ? sql`ri.num IS NULL` : sql`ri.str IS NULL`);
@@ -82,7 +83,7 @@ function compileIndexed(col: Column, node: Extract<FilterNode, { type: "conditio
       // Rows whose value was cut off (rare) are re-checked against the full value in the JSON.
       const full = sql`LOWER(JSON_UNQUOTE(JSON_EXTRACT(r.data, ${jsonPath(col.key)})))`;
       const matches = sql`(ri.str LIKE ${pattern} OR (ri.trunc = 1 AND ${full} LIKE ${pattern}))`;
-      const from = sql`SELECT ri.record_id FROM record_index ri LEFT JOIN records r ON ri.trunc = 1 AND r.id = ri.record_id WHERE ri.column_id = ${col.id}`;
+      const from = sql`SELECT ri.record_id FROM record_index ri LEFT JOIN records r ON ri.trunc = 1 AND r.id = ri.record_id WHERE ri.column_id = ${uuidSql(col.id)}`;
       return op === "not_contains"
         ? sql`${records.id} IN (${from} AND (ri.str IS NULL OR NOT ${matches}))`
         : sql`${records.id} IN (${from} AND ${matches})`;
@@ -214,9 +215,9 @@ export function indexedSortColumn(sorts: SortRule[] | undefined, columns: Column
  * `scope.sorts` order, the first `scope.limit`. Compiles to `records.id IN (<first N ids>)`; the derived table
  * lets MySQL run ORDER BY … LIMIT inside IN. The inner query reads its own `records`, so it nests safely.
  */
-export function compileScope(scope: RowScope, databaseId: number, columns: Column[]): SQL {
+export function compileScope(scope: RowScope, databaseId: string, columns: Column[]): SQL {
   const where = and(
-    sql`${records.databaseId} = ${databaseId}`,
+    sql`${records.databaseId} = ${uuidSql(databaseId)}`,
     compileFilter(scope.filter, columns),
     scope.scope ? compileScope(scope.scope, databaseId, columns) : undefined,
   );

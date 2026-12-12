@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { uuidSql } from "@/lib/uuid-sql";
+import { MISSING_ID } from "../helpers/ids";
 import { sql } from "drizzle-orm";
 import * as database from "@/app/api/databases/[id]/route";
 import * as views from "@/app/api/databases/[id]/views/route";
@@ -12,19 +14,19 @@ import { createUser } from "../helpers/auth";
 import { seedCustomers } from "../helpers/db";
 import { and, call, cond } from "../helpers/http";
 
-type Row = { id: number; data: Record<string, unknown>; viewData?: Record<string, unknown> };
-type Col = { id: number; key: string; name: string; type: string; options: string[]; indexStatus: string };
+type Row = { id: string; data: Record<string, unknown>; viewData?: Record<string, unknown> };
+type Col = { id: string; key: string; name: string; type: string; options: string[]; indexStatus: string };
 
-const all = async (id: number, json: object = {}) => (await call(query.POST, { method: "POST", params: { id }, json: { pageSize: 50, ...json } })).data.records as Row[];
+const all = async (id: string, json: object = {}) => (await call(query.POST, { method: "POST", params: { id }, json: { pageSize: 50, ...json } })).data.records as Row[];
 const byName = (rows: Row[]) => Object.fromEntries(rows.map((r) => [r.data.full_name as string, r]));
-const dbColumns = async (id: number) => (await call(database.GET, { params: { id } })).data.columns as Col[];
-const preview = (viewId: number, columnId: number) => call(merge.GET, { params: { viewId, columnId } });
-const doMerge = (viewId: number, columnId: number, json: object = {}) => call(merge.POST, { method: "POST", params: { viewId, columnId }, json });
+const dbColumns = async (id: string) => (await call(database.GET, { params: { id } })).data.columns as Col[];
+const preview = (viewId: string, columnId: string) => call(merge.GET, { params: { viewId, columnId } });
+const doMerge = (viewId: string, columnId: string, json: object = {}) => call(merge.POST, { method: "POST", params: { viewId, columnId }, json });
 
 /** A "Campaign" view with its own column, values for some rows. */
 async function setup(col: object, values: Record<string, unknown>) {
   const id = await seedCustomers();
-  const viewId = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Campaign", filter: and(), sorts: [] } })).data.id as number;
+  const viewId = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Campaign", filter: and(), sorts: [] } })).data.id as string;
   const created = (await call(viewColumns.POST, { method: "POST", params: { viewId }, json: col })).data as Col;
   const rows = byName(await all(id));
   const list = Object.entries(values).map(([name, value]) => ({ recordId: rows[name].id, columnKey: created.key, value }));
@@ -96,7 +98,7 @@ describe("merging a view column into the database", () => {
 
   it("adds missing select options and never erases with empty view values", async () => {
     const { id, viewId, col } = await setup({ name: "Cíty", type: "select", options: ["Hanoi", "Hue"] }, { "Binh Tran": "Hue" });
-    await db().execute(sql`INSERT INTO nf_view_cell_values (column_id, record_id, value) SELECT ${col.id}, id, CAST('""' AS JSON) FROM records WHERE JSON_EXTRACT(data, '$.full_name') = 'An Nguyen'`);
+    await db().execute(sql`INSERT INTO nf_view_cell_values (column_id, record_id, value) SELECT ${uuidSql(col.id)}, id, CAST('""' AS JSON) FROM records WHERE JSON_EXTRACT(data, '$.full_name') = 'An Nguyen'`);
     const p = (await preview(viewId, col.id)).data;
     expect(p).toMatchObject({ case: "conflict", missingOptions: ["Hue"], values: 1 });
     await doMerge(viewId, col.id, { force: true });
@@ -121,6 +123,6 @@ describe("merging a view column into the database", () => {
     const intruder = await createUser("intruder@example.com");
     expect((await call(merge.GET, { params: { viewId, columnId: col.id }, cookie: intruder.cookie })).status).toBe(404);
     expect((await call(merge.POST, { method: "POST", params: { viewId, columnId: col.id }, json: { force: true }, cookie: intruder.cookie })).status).toBe(404);
-    expect((await doMerge(viewId, 999999)).status).toBe(404);
+    expect((await doMerge(viewId, MISSING_ID)).status).toBe(404);
   });
 });

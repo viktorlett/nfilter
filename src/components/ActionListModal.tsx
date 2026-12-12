@@ -39,7 +39,7 @@ function ActionList({ open, onClose, view, columns, total, totalCapped, sample, 
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<ActionListFilter>("all");
   const [q, setQ] = useState("");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const load = useCallback(
     () =>
@@ -174,7 +174,7 @@ function ActionDetail({
   totalCapped?: boolean;
   sample?: DataRecord;
   onEdit: (draft: ActionRun) => void;
-  onChanged: (selectId?: number | null) => void;
+  onChanged: (selectId?: string | null) => void;
 }) {
   const { t, n } = useI18n();
   const draft = run.status === "draft";

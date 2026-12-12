@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { matchHeaders, normalizeHeader } from "@/lib/header-match";
 import type { Column } from "@/lib/types";
 
-const col = (id: number, name: string, key: string, required = false): Column => ({
-  id, databaseId: 1, name, key, type: "text", required, options: [], position: id, indexStatus: "none", indexError: null,
+const col = (n: number, name: string, key: string, required = false): Column => ({
+  id: tid(n), databaseId: tid(1), name, key, type: "text", required, options: [], position: n, indexStatus: "none", indexError: null,
 });
 const COLUMNS = [col(1, "Full Name", "full_name", true), col(2, "Email", "email"), col(3, "Thành phố", "thanh_pho")];
 const keysOf = (r: ReturnType<typeof matchHeaders>) => r.byPosition.map((c) => c?.key ?? null);

@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { guessColumnType, normalizeIdentifier, planResponses } from "@/lib/form-responses";
 import type { Column } from "@/lib/types";
 
-const col = (key: string, name: string, type: Column["type"] = "text", viewId?: number): Column => ({
-  id: 1,
-  databaseId: 1,
+const col = (key: string, name: string, type: Column["type"] = "text", viewId?: string): Column => ({
+  id: tid(1),
+  databaseId: tid(1),
   name,
   key,
   type,
@@ -18,7 +19,7 @@ const col = (key: string, name: string, type: Column["type"] = "text", viewId?: 
 
 const EMAIL = col("email", "Email", "email");
 const DB = [col("full_name", "Full name"), EMAIL];
-const VIEW = [col("rating", "Rating", "number", 7)];
+const VIEW = [col("rating", "Rating", "number", tid(7))];
 const plan = (csv: string, extra: Partial<Parameters<typeof planResponses>[1]> = {}) =>
   planResponses(csv, { identifier: EMAIL, viewColumns: VIEW, databaseColumns: DB, createColumns: true, provider: "google", ...extra });
 

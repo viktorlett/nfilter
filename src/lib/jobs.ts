@@ -71,7 +71,7 @@ export async function requeueStale(): Promise<number> {
   return res.affectedRows;
 }
 
-export async function getJob(id: number): Promise<Job | undefined> {
+export async function getJob(id: string): Promise<Job | undefined> {
   const [row] = await db().select().from(jobs).where(eq(jobs.id, id));
   return row;
 }

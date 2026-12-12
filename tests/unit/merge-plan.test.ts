@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { matchColumn, missingOptions, planMerge, renameColumnRefs } from "@/lib/merge-plan";
 import type { Column } from "@/lib/types";
 
 const col = (key: string, name: string, type: Column["type"] = "text", options: string[] = []): Column =>
-  ({ id: 1, key, name, type, options, required: false, position: 0, indexStatus: "none", indexError: null }) as Column;
+  ({ id: tid(1), key, name, type, options, required: false, position: 0, indexStatus: "none", indexError: null }) as Column;
 
 describe("matchColumn", () => {
   const db = [col("full_name", "Full name"), col("stage_old", "Lead Stage")];
@@ -24,31 +25,31 @@ describe("missingOptions", () => {
 describe("planMerge", () => {
   it("counts filled, overwritten and unchanged rows, and writes in the database column's format", () => {
     const plan = planMerge(col("n", "N", "number"), [
-      { recordId: 1, value: "5", current: null },
-      { recordId: 2, value: 7, current: 3 },
-      { recordId: 3, value: 4, current: 4 },
+      { recordId: tid(1), value: "5", current: null },
+      { recordId: tid(2), value: 7, current: 3 },
+      { recordId: tid(3), value: 4, current: 4 },
     ]);
     expect(plan).toMatchObject({ filled: 1, overwritten: 1, unchanged: 1, skipped: [] });
     expect(plan.writes).toEqual([
-      { recordId: 1, value: 5 },
-      { recordId: 2, value: 7 },
+      { recordId: tid(1), value: 5 },
+      { recordId: tid(2), value: 7 },
     ]);
   });
 
   it("skips values that don't fit the type, and never writes empty values", () => {
     const plan = planMerge(col("n", "N", "number"), [
-      { recordId: 1, value: "abc", current: 1 },
-      { recordId: 2, value: null, current: 9 },
-      { recordId: 3, value: "", current: 9 },
+      { recordId: tid(1), value: "abc", current: 1 },
+      { recordId: tid(2), value: null, current: 9 },
+      { recordId: tid(3), value: "", current: 9 },
     ]);
     expect(plan.writes).toEqual([]);
-    expect(plan.skipped).toEqual([{ recordId: 1, value: "abc", error: expect.any(String) }]);
+    expect(plan.skipped).toEqual([{ recordId: tid(1), value: "abc", error: expect.any(String) }]);
   });
 
   it("accepts select values once the options are there, and ignores the column's required flag", () => {
     const target = col("s", "S", "select", ["New"]);
-    expect(planMerge({ ...target, required: true }, [{ recordId: 1, value: "Lost" }]).skipped).toHaveLength(1);
-    expect(planMerge({ ...target, options: ["New", "Lost"] }, [{ recordId: 1, value: "Lost" }]).writes).toEqual([{ recordId: 1, value: "Lost" }]);
+    expect(planMerge({ ...target, required: true }, [{ recordId: tid(1), value: "Lost" }]).skipped).toHaveLength(1);
+    expect(planMerge({ ...target, options: ["New", "Lost"] }, [{ recordId: tid(1), value: "Lost" }]).writes).toEqual([{ recordId: tid(1), value: "Lost" }]);
   });
 });
 

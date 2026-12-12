@@ -5,9 +5,9 @@ export type ActionListFilter = "all" | "saved" | "sent";
 
 /** Saved (draft) and sent runs in one list, newest first; a run listed twice appears once. */
 export function mergeActions(drafts: ActionRun[], sent: ActionRun[]): ActionRun[] {
-  const byId = new Map<number, ActionRun>();
+  const byId = new Map<string, ActionRun>();
   for (const r of [...drafts, ...sent]) byId.set(r.id, r);
-  return [...byId.values()].sort((a, b) => (a.createdAt === b.createdAt ? b.id - a.id : a.createdAt < b.createdAt ? 1 : -1));
+  return [...byId.values()].sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? 1 : a.id > b.id ? -1 : 0) : a.createdAt < b.createdAt ? 1 : -1));
 }
 
 /** Keeps the saved or sent ones, and those whose name or template contains the search text (any case). */

@@ -16,7 +16,7 @@ export function DatabaseTitle({
   description,
   onSaved,
 }: {
-  databaseId: number;
+  databaseId: string;
   name: string;
   description: string | null;
   onSaved: (meta: DatabaseMeta) => void;

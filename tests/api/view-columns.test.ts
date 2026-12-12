@@ -23,21 +23,21 @@ import { and, call, cond, csvForm } from "../helpers/http";
 
 afterEach(() => vi.restoreAllMocks());
 
-type Row = { id: number; data: Record<string, unknown>; viewData?: Record<string, unknown> };
+type Row = { id: string; data: Record<string, unknown>; viewData?: Record<string, unknown> };
 
 async function setup() {
   const id = await seedCustomers();
   const mk = (name: string) => call(views.POST, { method: "POST", params: { id }, json: { name, filter: and(), sorts: [] } });
-  const a = (await mk("Campaign A")).data.id as number;
-  const b = (await mk("Campaign B")).data.id as number;
+  const a = (await mk("Campaign A")).data.id as string;
+  const b = (await mk("Campaign B")).data.id as string;
   const rows = (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.records as Row[];
   const byName = Object.fromEntries(rows.map((r) => [r.data.full_name as string, r.id]));
   return { id, a, b, byName };
 }
 
-const addCol = (viewId: number, json: object) => call(viewColumns.POST, { method: "POST", params: { viewId }, json });
-const put = (viewId: number, list: object[]) => call(cells.PUT, { method: "PUT", params: { viewId }, json: { cells: list } });
-const read = async (id: number, json: object = {}) => (await call(query.POST, { method: "POST", params: { id }, json })).data;
+const addCol = (viewId: string, json: object) => call(viewColumns.POST, { method: "POST", params: { viewId }, json });
+const put = (viewId: string, list: object[]) => call(cells.PUT, { method: "PUT", params: { viewId }, json: { cells: list } });
+const read = async (id: string, json: object = {}) => (await call(query.POST, { method: "POST", params: { id }, json })).data;
 const names = (rows: Row[]) => rows.map((r) => r.data.full_name);
 
 describe("view columns", () => {
@@ -49,7 +49,7 @@ describe("view columns", () => {
 
     const detail = (await call(database.GET, { params: { id } })).data;
     expect(detail.columns.map((c: { key: string }) => c.key)).not.toContain("contacted");
-    const byId = Object.fromEntries(detail.views.map((v: { id: number; columns: { key: string }[] }) => [v.id, v.columns.map((c) => c.key)]));
+    const byId = Object.fromEntries(detail.views.map((v: { id: string; columns: { key: string }[] }) => [v.id, v.columns.map((c) => c.key)]));
     expect(byId[a]).toEqual(["contacted"]);
     expect(byId[b]).toEqual([]);
     expect((await call(view.GET, { params: { viewId: a } })).data.columns).toHaveLength(1);
@@ -197,7 +197,7 @@ describe("view columns", () => {
     const { a, b } = await setup();
     const stage = (await addCol(a, { name: "Stage", type: "select", options: ["New"] })).data;
     const note = (await addCol(a, { name: "Note", type: "text" })).data;
-    const patch = (viewId: number, columnId: number, json: object) => call(viewColumn.PATCH, { method: "PATCH", params: { viewId, columnId }, json });
+    const patch = (viewId: string, columnId: string, json: object) => call(viewColumn.PATCH, { method: "PATCH", params: { viewId, columnId }, json });
     expect((await patch(a, stage.id, { name: "Status", options: ["New", "Won", "Won"] })).data).toMatchObject({ name: "Status", key: "stage", options: ["New", "Won"] });
     expect((await patch(a, stage.id, { options: [] })).status).toBe(400);
     expect((await patch(a, stage.id, { required: true })).status).toBe(400);

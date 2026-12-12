@@ -117,8 +117,8 @@ export default function OutboxPage() {
 /** Actions saved with Save: open to edit, send now, duplicate or delete. */
 function SavedActions({ drafts, onChanged }: { drafts: ActionRun[] | null; onChanged: () => void }) {
   const { t, dt } = useI18n();
-  const [confirm, setConfirm] = useState<{ id: number; kind: "send" | "delete" } | null>(null);
-  const [busy, setBusy] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState<{ id: string; kind: "send" | "delete" } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
 
   async function act(d: ActionRun, kind: "send" | "delete" | "duplicate") {
     setBusy(d.id);

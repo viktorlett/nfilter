@@ -14,7 +14,7 @@ export const SESSION_DAYS = 30;
 export type Role = "owner" | "member";
 
 export interface SessionUser {
-  id: number;
+  id: string;
   email: string;
   name: string;
 }
@@ -23,13 +23,13 @@ export interface SessionUser {
 export interface Session {
   user: SessionUser;
   tokenHash: string;
-  workspaceId: number | null;
+  workspaceId: string | null;
   role: Role | null;
 }
 
 /** A session that is working in a workspace. Every data route gets one of these. */
 export interface Auth extends Session {
-  workspaceId: number;
+  workspaceId: string;
   role: Role;
 }
 
@@ -41,7 +41,7 @@ export const hashToken = (token: string) => createHash("sha256").update(token).d
  * existed before accounts did, see drizzle/0003_*.sql); everyone else gets a new workspace of their own.
  * Returns the user and the workspace to start in.
  */
-export async function signUp(input: { email: string; name: string; password: string }): Promise<{ userId: number; workspaceId: number }> {
+export async function signUp(input: { email: string; name: string; password: string }): Promise<{ userId: string; workspaceId: string }> {
   const email = normalizeEmail(input.email);
   const passwordHash = await hashPassword(input.password);
   return db().transaction(async (tx) => {
@@ -50,7 +50,7 @@ export async function signUp(input: { email: string; name: string; password: str
     const [{ n }] = await tx.select({ n: count() }).from(users);
     const [{ id: userId }] = await tx.insert(users).values({ email, name: input.name.trim(), passwordHash }).$returningId();
 
-    let workspaceId: number | undefined;
+    let workspaceId: string | undefined;
     if (Number(n) === 0) {
       const orphans = await tx
         .select({ id: workspaces.id })
@@ -69,7 +69,7 @@ export async function signUp(input: { email: string; name: string; password: str
 }
 
 /** Checks email and password. Throws 401 with one message for both a wrong email and a wrong password. */
-export async function logIn(emailInput: string, password: string): Promise<number> {
+export async function logIn(emailInput: string, password: string): Promise<string> {
   const [user] = await db().select().from(users).where(eq(users.email, normalizeEmail(emailInput)));
   const ok = await verifyPassword(password, user?.passwordHash ?? (await dummyHash()));
   if (!user || !ok) throw unauthorized("Wrong email or password");
@@ -77,7 +77,7 @@ export async function logIn(emailInput: string, password: string): Promise<numbe
 }
 
 /** Starts a session and returns the token to put in the cookie. */
-export async function createSession(userId: number, workspaceId: number | null = null): Promise<string> {
+export async function createSession(userId: string, workspaceId: string | null = null): Promise<string> {
   const token = randomBytes(32).toString("base64url");
   await db()
     .insert(sessions)

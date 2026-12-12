@@ -13,20 +13,20 @@ export function convertCell(col: RetypeColumn, stored: CellValue | undefined): P
 }
 
 export interface CellProblem {
-  recordId: number;
+  recordId: string;
   value: CellValue;
   error: string;
 }
 
 export interface RetypePlan {
   /** Rows whose stored value changes (only those), with the new value. */
-  changes: { recordId: number; value: CellValue }[];
+  changes: { recordId: string; value: CellValue }[];
   /** Rows whose value doesn't fit the new type. */
   problems: CellProblem[];
 }
 
 /** Works out what every existing value becomes under the new type. */
-export function planRetype(col: RetypeColumn, rows: { recordId: number; value: CellValue | undefined }[]): RetypePlan {
+export function planRetype(col: RetypeColumn, rows: { recordId: string; value: CellValue | undefined }[]): RetypePlan {
   const plan: RetypePlan = { changes: [], problems: [] };
   for (const { recordId, value } of rows) {
     const r = convertCell(col, value);

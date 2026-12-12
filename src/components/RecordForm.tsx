@@ -14,7 +14,7 @@ export function NewRecordModal({
 }: {
   open: boolean;
   onClose: () => void;
-  databaseId: number;
+  databaseId: string;
   columns: Column[];
   onCreated: () => void;
 }) {

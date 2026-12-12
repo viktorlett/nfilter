@@ -9,7 +9,7 @@ import type { Auth } from "./auth";
 import { db } from "./db";
 import { notFound } from "./errors";
 
-export async function assertDatabase(auth: Auth, databaseId: number): Promise<void> {
+export async function assertDatabase(auth: Auth, databaseId: string): Promise<void> {
   const [row] = await db()
     .select({ id: databases.id })
     .from(databases)
@@ -18,7 +18,7 @@ export async function assertDatabase(auth: Auth, databaseId: number): Promise<vo
 }
 
 /** Checks a view and returns its database id. */
-export async function assertView(auth: Auth, viewId: number): Promise<number> {
+export async function assertView(auth: Auth, viewId: string): Promise<string> {
   const [row] = await db()
     .select({ databaseId: views.databaseId })
     .from(views)
@@ -28,7 +28,7 @@ export async function assertView(auth: Auth, viewId: number): Promise<number> {
   return row.databaseId;
 }
 
-export async function assertRun(auth: Auth, runId: number): Promise<void> {
+export async function assertRun(auth: Auth, runId: string): Promise<void> {
   const [row] = await db()
     .select({ id: actionRuns.id })
     .from(actionRuns)

@@ -95,7 +95,7 @@ export function formLinkValues(forms: (FormLink & Pick<ViewForm, "key">)[], data
 }
 
 /** The forms a run keeps: the template's linked form first, so {{form_link}} points to it. */
-export function formsForRun(forms: ViewForm[], formId: number | null): Pick<ViewForm, "key" | "provider" | "formUrl" | "prefill">[] {
+export function formsForRun(forms: ViewForm[], formId: string | null): Pick<ViewForm, "key" | "provider" | "formUrl" | "prefill">[] {
   const ordered = formId ? [...forms.filter((f) => f.id === formId), ...forms.filter((f) => f.id !== formId)] : forms;
   return ordered.map(({ key, provider, formUrl, prefill }) => ({ key, provider, formUrl, prefill }));
 }

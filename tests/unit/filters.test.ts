@@ -1,14 +1,16 @@
 import { sql, type SQL } from "drizzle-orm";
 import { MySqlDialect } from "drizzle-orm/mysql-core";
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
+import { uuidToBytes } from "@/lib/uuid";
 import { compileFilter as compileFilterSql, compileScope, compileSort as compileSortSql, indexedSortColumn } from "@/lib/filters";
 import { HttpError } from "@/lib/errors";
 import { OPERATORS_BY_TYPE, type Column, type ColumnType, type FilterGroup, type Operator } from "@/lib/types";
 
 let nextId = 1;
 const column = (key: string, type: ColumnType, options: string[] = [], indexStatus: Column["indexStatus"] = "none"): Column => ({
-  id: nextId++,
-  databaseId: 1,
+  id: tid(nextId++),
+  databaseId: tid(1),
   name: key.toUpperCase(),
   key,
   type,
@@ -197,15 +199,15 @@ describe("compileFilter with ready indexes", () => {
 
 // View columns live in nf_view_cell_values, not in records.data.
 describe("view columns", () => {
-  const stage: Column = { ...column("stage", "text"), id: 77, viewId: 5 };
-  const score: Column = { ...column("score", "number"), id: 78, viewId: 5, indexStatus: "ready" };
+  const stage: Column = { ...column("stage", "text"), id: tid(77), viewId: tid(5) };
+  const score: Column = { ...column("score", "number"), id: tid(78), viewId: tid(5), indexStatus: "ready" };
 
   it("filters read the view's cell for the row, never the JSON document or the lookup index", () => {
     const out = compileFilter(group("and", c("stage", "equals", "Won"), c("score", "gt", "3")), [...COLUMNS, stage, score]);
     expect(out.sql).toContain("(SELECT vcv.value FROM nf_view_cell_values vcv WHERE vcv.column_id = ? AND vcv.record_id = `records`.`id`)");
     expect(out.sql).not.toContain("record_index");
     expect(out.sql).not.toContain('$.\\"stage\\"');
-    expect(out.params).toEqual([77, "won", 78, 78, 3]);
+    expect(out.params).toEqual([uuidToBytes(tid(77)), "won", uuidToBytes(tid(78)), uuidToBytes(tid(78)), 3]);
     expect(placeholders(out.sql)).toBe(out.params.length);
   });
 
@@ -225,21 +227,21 @@ describe("compileScope", () => {
   const plan = group("and", c("plan", "equals", "Pro"));
 
   it("keeps the first N ids of the filter in sort order, through a derived table", () => {
-    const q = render(compileScope({ filter: plan, sorts: [{ columnKey: "amount", direction: "desc" }], limit: 500 }, 7, COLUMNS));
+    const q = render(compileScope({ filter: plan, sorts: [{ columnKey: "amount", direction: "desc" }], limit: 500 }, tid(7), COLUMNS));
     expect(q.sql).toMatch(/^`records`\.`id` in \(select id from \(select `records`\.`id` as id from `records` where/i);
     expect(q.sql).toMatch(/order by .* desc, `records`\.`id` desc limit 500\) as `scope_0`\)$/i);
-    expect(q.params).toContain(7);
+    expect(q.params).toContainEqual(uuidToBytes(tid(7)));
     expect(q.params).toContain("pro");
   });
 
   it("without a limit only filters, and nests an outer scope", () => {
-    const q = render(compileScope({ filter: plan, sorts: [], limit: null, scope: { filter: group("and"), sorts: [], limit: 10 } }, 1, COLUMNS));
+    const q = render(compileScope({ filter: plan, sorts: [], limit: null, scope: { filter: group("and"), sorts: [], limit: 10 } }, tid(1), COLUMNS));
     expect(q.sql).not.toMatch(/limit 10\) as `scope_1`/i);
     expect(q.sql).toMatch(/limit 10\) as `scope_0`\)+ as `scope_1`\)$/i);
     expect(q.sql.match(/limit/gi)).toHaveLength(1);
   });
 
   it("orders by id when there are no sorts, so the first N are always the same rows", () => {
-    expect(render(compileScope({ filter: group("and"), sorts: [], limit: 3 }, 1, COLUMNS)).sql).toMatch(/order by `records`\.`id` asc limit 3/i);
+    expect(render(compileScope({ filter: group("and"), sorts: [], limit: 3 }, tid(1), COLUMNS)).sql).toMatch(/order by `records`\.`id` asc limit 3/i);
   });
 });

@@ -7,7 +7,7 @@ import * as views from "@/app/api/databases/[id]/views/route";
 import { and, call, cond, csvForm } from "../helpers/http";
 import { seedCustomers } from "../helpers/db";
 
-const total = async (id: number) => (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.total;
+const total = async (id: string) => (await call(query.POST, { method: "POST", params: { id }, json: {} })).data.total;
 const lines = (csv: string) => csv.replace(/^﻿/, "").trim().split(/\r?\n/);
 
 describe("POST /api/databases/:id/import", () => {
@@ -126,7 +126,7 @@ describe("POST /api/databases/:id/import", () => {
 describe("POST /api/databases/:id/import?skipInvalid=1", () => {
   // Lines: 1 header, 2 valid, 3 bad email, 4 blank (ignored), 5 valid, 6 missing required name + bad plan, 7 valid
   const MIXED = "Full name,Email,Plan\nAn Mixed,an@x.co,Pro\nBinh Mixed,not-an-email,Free\n\nChi Mixed,chi@x.co,Free\n,d@x.co,Gold\nDung Mixed,,Enterprise\n";
-  const mixedCount = async (id: number) =>
+  const mixedCount = async (id: string) =>
     (await call(query.POST, { method: "POST", params: { id }, json: { filter: and(cond("full_name", "contains", "Mixed")) } })).data.total;
 
   it("strict mode still refuses a file with any bad row, but says how many rows are fine", async () => {

@@ -11,7 +11,7 @@ import { parseDeleteBlockers, type DeleteBlocker } from "@/lib/database-delete-c
  * Confirms deleting a database source: asks for its name, then deletes it with its views and rows.
  * When the database or one of its views has actions the server refuses (409); the blockers are listed here.
  */
-export function DeleteDatabaseModal({ database, onClose, onDeleted }: { database: { id: number; name: string }; onClose: () => void; onDeleted: () => void }) {
+export function DeleteDatabaseModal({ database, onClose, onDeleted }: { database: { id: string; name: string }; onClose: () => void; onDeleted: () => void }) {
   const { t } = useI18n();
   const [typed, setTyped] = useState("");
   const [blockers, setBlockers] = useState<DeleteBlocker[]>([]);

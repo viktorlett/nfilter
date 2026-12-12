@@ -34,14 +34,14 @@ export function actionName(input: { name?: string | null; channel: Channel }, te
   return name.slice(0, 191);
 }
 
-export type ActionInput = ActionConfig & { name?: string; templateId?: number | null };
-type Actor = { workspaceId: number; userId: number | null };
+export type ActionInput = ActionConfig & { name?: string; templateId?: string | null };
+type Actor = { workspaceId: string; userId: string | null };
 
 /**
  * Checks an action against its view. Saving (`send: false`) needs only a valid recipient column and template;
  * sending also needs the email subject and known placeholders, and snapshots the view's forms.
  */
-async function resolveAction(viewId: number, input: ActionInput, actor: Actor, send: boolean) {
+async function resolveAction(viewId: string, input: ActionInput, actor: Actor, send: boolean) {
   const { name: rawName, templateId = null, channel, recipientKey, subject, body, dedupe } = input;
   // A rich-text email body is kept sanitized; SMS and WhatsApp stay plain text.
   const cleanBody = channel === "email" && isHtml(body) ? sanitizeEmailHtml(body) : body;
@@ -81,7 +81,7 @@ function providerFor(channel: Channel) {
 }
 
 /** Sends a started run: small ones before this returns, large ones through the background worker. */
-async function launch(runId: number, view: View) {
+async function launch(runId: string, view: View) {
   const { total, totalCapped } = await queryRecords(view.databaseId, { filter: view.filter, sorts: view.sorts, pageSize: 1, viewId: view.id, limit: view.rowLimit });
   const limit = inlineLimit();
   if (limit > 0 && total !== null && total <= limit && !totalCapped) {
@@ -96,7 +96,7 @@ async function launch(runId: number, view: View) {
  * Starts a messaging action for every row of a saved view. Small runs finish before this returns;
  * large ones are queued and report progress through the run's counters.
  */
-export async function startViewAction(viewId: number, input: ActionInput, actor: Actor): Promise<ActionRun> {
+export async function startViewAction(viewId: string, input: ActionInput, actor: Actor): Promise<ActionRun> {
   const { view, config, name, templateId } = await resolveAction(viewId, input, actor, true);
   const provider = providerFor(config.channel);
   const [{ id: runId }] = await db()
@@ -124,7 +124,7 @@ export async function startViewAction(viewId: number, input: ActionInput, actor:
  * Saves an action to send later (Save). Nothing is sent and no rows are picked: the view's rows, filter and
  * forms are read when it is sent.
  */
-export async function saveDraft(viewId: number, input: ActionInput, actor: Actor): Promise<ActionRun> {
+export async function saveDraft(viewId: string, input: ActionInput, actor: Actor): Promise<ActionRun> {
   if (!input.name?.trim()) throw badRequest("Give the action a name");
   const { view, config, name, templateId } = await resolveAction(viewId, input, actor, false);
   const [{ id }] = await db()
@@ -145,15 +145,15 @@ export async function saveDraft(viewId: number, input: ActionInput, actor: Actor
   return getRun(id);
 }
 
-async function getDraft(runId: number) {
+async function getDraft(runId: string) {
   const run = await getRun(runId);
   if (run.status !== "draft") throw conflict("This action was already sent");
   if (!run.viewId) throw badRequest("The view of this action was deleted");
-  return run as ActionRun & { viewId: number };
+  return run as ActionRun & { viewId: string };
 }
 
 /** Changes a saved action that hasn't been sent. */
-export async function updateDraft(runId: number, input: ActionInput, actor: Actor): Promise<ActionRun> {
+export async function updateDraft(runId: string, input: ActionInput, actor: Actor): Promise<ActionRun> {
   const run = await getDraft(runId);
   if (!input.name?.trim()) throw badRequest("Give the action a name");
   if (input.channel !== run.channel) throw badRequest("A saved action keeps its channel");
@@ -170,7 +170,7 @@ export async function updateDraft(runId: number, input: ActionInput, actor: Acto
  * Sends a saved action to the rows its view matches now. Only one request can turn the draft into a run:
  * the change is made only while the status is still "draft", so a second click or request gets 409.
  */
-export async function sendDraft(runId: number, actor: Actor): Promise<ActionRun> {
+export async function sendDraft(runId: string, actor: Actor): Promise<ActionRun> {
   const run = await getDraft(runId);
   const { view, config, name } = await resolveAction(run.viewId, { ...run.config, name: run.name, templateId: run.templateId }, actor, true);
   const provider = providerFor(config.channel);
@@ -194,13 +194,13 @@ export async function sendDraft(runId: number, actor: Actor): Promise<ActionRun>
 }
 
 /** Deletes a saved action. Sent actions stay in the outbox. */
-export async function deleteDraft(runId: number) {
+export async function deleteDraft(runId: string) {
   const [res] = await db().delete(actionRuns).where(and(eq(actionRuns.id, runId), eq(actionRuns.status, "draft")));
   if (!res.affectedRows) throw conflict("Only saved actions that haven't been sent can be deleted");
 }
 
 /** Job handler: sends the run's messages. Safe to run again after a crash: finished rows are skipped. */
-export async function runActionJob(runId: number, job?: Pick<Job, "attempts" | "maxAttempts">) {
+export async function runActionJob(runId: string, job?: Pick<Job, "attempts" | "maxAttempts">) {
   const run = await getRun(runId);
   // Drafts are sent only through sendDraft, which makes them "queued" first.
   if (run.status === "completed" || run.status === "draft") return;
@@ -310,7 +310,7 @@ export async function runActionJob(runId: number, job?: Pick<Job, "attempts" | "
   }
 }
 
-function finishRun(runId: number, status: "completed" | "failed", counts: Pick<ActionRun, "total" | "sent" | "failed" | "skipped">) {
+function finishRun(runId: string, status: "completed" | "failed", counts: Pick<ActionRun, "total" | "sent" | "failed" | "skipped">) {
   return db()
     .update(actionRuns)
     .set({ status, ...counts, finishedAt: sql`CURRENT_TIMESTAMP` })
@@ -331,14 +331,14 @@ function toRun(r: { run: typeof actionRuns.$inferSelect; viewName: string | null
   return { ...run, viewName: r.viewName, databaseName: r.databaseName, templateName: r.templateName };
 }
 
-export async function getRun(runId: number): Promise<ActionRun> {
+export async function getRun(runId: string): Promise<ActionRun> {
   const [row] = await runSelect().where(eq(actionRuns.id, runId));
   if (!row) throw badRequest("Run not found");
   return toRun(row);
 }
 
 /** Runs of the workspace, newest first. Saved (draft) actions are listed only with `status: "draft"`. */
-export async function listRuns(filter: { workspaceId: number; viewId?: number; databaseId?: number; status?: RunStatus }): Promise<ActionRun[]> {
+export async function listRuns(filter: { workspaceId: string; viewId?: string; databaseId?: string; status?: RunStatus }): Promise<ActionRun[]> {
   const conditions: SQL[] = [eq(actionRuns.workspaceId, filter.workspaceId)];
   conditions.push(filter.status ? eq(actionRuns.status, filter.status) : ne(actionRuns.status, "draft"));
   if (filter.viewId) conditions.push(eq(actionRuns.viewId, filter.viewId));
@@ -350,7 +350,7 @@ export async function listRuns(filter: { workspaceId: number; viewId?: number; d
   return rows.map(toRun);
 }
 
-export async function listRunMessages(runId: number, page = 1, pageSize = 100): Promise<ActionMessage[]> {
+export async function listRunMessages(runId: string, page = 1, pageSize = 100): Promise<ActionMessage[]> {
   return db()
     .select({
       id: actionMessages.id,

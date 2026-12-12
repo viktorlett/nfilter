@@ -30,7 +30,7 @@ const PROVIDER_TONE: Record<FormProvider, "blue" | "green" | "neutral"> = { goog
 function FormsDialog({ open, onClose, view, columns, sample, onChanged }: Props) {
   const { t } = useI18n();
   const [mode, setMode] = useState<Mode>({ kind: "list" });
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [error, setError] = useState("");
   const nameOf = (key: string) => columns.find((c) => c.key === key)?.name ?? key;
 

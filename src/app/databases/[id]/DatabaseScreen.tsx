@@ -1,4 +1,5 @@
 "use client";
+import { normalizeUuid } from "@/lib/uuid";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -42,13 +43,14 @@ const PAGE_SIZES = [25, 50, 100, 250];
 
 export function DatabaseScreen() {
   const { id } = useParams<{ id: string }>();
-  const databaseId = Number(id);
+  // Ids are UUIDs; a malformed one in the URL still asks the API, which answers 400 and the screen shows the error.
+  const databaseId = id.toLowerCase();
   const router = useRouter();
   const { t, n } = useI18n();
   const searchParams = useSearchParams();
-  const viewId = Number(searchParams.get("view")) || null;
+  const viewId = normalizeUuid(searchParams.get("view"));
   // ?action=<id> opens a saved action (from the Outbox) in the Actions dialog.
-  const actionId = Number(searchParams.get("action")) || null;
+  const actionId = normalizeUuid(searchParams.get("action"));
   const [draft, setDraft] = useState<ActionRun | null>(null);
 
   const [db, setDb] = useState<DatabaseDetail | null>(null);
@@ -69,7 +71,7 @@ export function DatabaseScreen() {
   const countedFor = useRef("");
   const [loadedKey, setLoadedKey] = useState("");
   const [queryError, setQueryError] = useState("");
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [panel, setPanel] = useState<"filter" | "sort" | null>(null);
   const [modal, setModal] = useState<null | "row" | "columns" | "saveAs" | "rename" | "actions" | "needView" | "forms" | "actionList" | "deleteView" | "nextStep" | "deleteDatabase">(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -184,9 +186,9 @@ export function DatabaseScreen() {
   }, [db, databaseId, filter, sorts, page, pageSize, requestKey, countKey]);
 
   const refresh = () => setReloadKey((k) => k + 1);
-  const goToView = (id: number | null) => router.replace(id ? `/databases/${databaseId}?view=${id}` : `/databases/${databaseId}`);
+  const goToView = (id: string | null) => router.replace(id ? `/databases/${databaseId}?view=${id}` : `/databases/${databaseId}`);
 
-  async function saveCell(recordId: number, key: string, value: CellValue | string) {
+  async function saveCell(recordId: string, key: string, value: CellValue | string) {
     try {
       if (view?.columns.some((c) => c.key === key)) {
         await api(`/api/views/${view.id}/cells`, { method: "PUT", json: { cells: [{ recordId, columnKey: key, value }] } });
@@ -280,7 +282,7 @@ export function DatabaseScreen() {
       {/* Saved views as pill tabs */}
       <div className="flex flex-wrap items-center gap-2">
         <PillTabs label={t("database.views")} className="max-w-full">
-          {[{ id: null as number | null, name: t("database.allRows") }, ...db.views].map((v) => (
+          {[{ id: null as string | null, name: t("database.allRows") }, ...db.views].map((v) => (
             <PillTab key={v.id ?? "all"} active={v.id === (view?.id ?? null)} onClick={() => goToView(v.id)}>
               {v.name}
               {"rowLimit" in v && v.rowLimit != null && (
@@ -734,7 +736,7 @@ function StepFilter({
 }: {
   columns: Column[];
   view: View | null;
-  chain: { chain: { id: number; name: string }[] };
+  chain: { chain: { id: string; name: string }[] };
   filter: FilterGroup;
   onChange: (f: FilterGroup) => void;
 }) {

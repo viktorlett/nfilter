@@ -1,5 +1,5 @@
 import { assertDatabase } from "@/lib/access";
-import { handler, intParam } from "@/lib/api";
+import { handler, idParam } from "@/lib/api";
 import { recordsToCsvChunk } from "@/lib/csv";
 import { badRequest } from "@/lib/errors";
 import { fileName } from "@/lib/http";
@@ -16,18 +16,18 @@ import { columnsForView } from "@/lib/view-columns";
  * GET                                        -> export every row
  */
 export const GET = handler(async (req, p, auth) => {
-  await assertDatabase(auth, intParam(p.id));
-  const id = intParam(p.id);
+  await assertDatabase(auth, idParam(p.id));
+  const id = idParam(p.id);
   const db = await getDatabase(id);
   const sp = new URL(req.url).searchParams;
   let filter = emptyFilter();
   let sorts: ReturnType<typeof sortRules.parse> = [];
   let label = "all";
-  let viewId: number | null = null;
+  let viewId: string | null = null;
   let limit: number | null = null;
   let columns = db.columns;
   if (sp.get("viewId")) {
-    const view = await getView(intParam(sp.get("viewId"), "view id"));
+    const view = await getView(idParam(sp.get("viewId"), "view id"));
     if (view.databaseId !== id) throw badRequest("View belongs to another database");
     ({ filter, sorts } = view);
     limit = view.rowLimit;

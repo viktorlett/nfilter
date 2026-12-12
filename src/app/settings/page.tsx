@@ -6,14 +6,14 @@ import { useI18n } from "@/i18n/client";
 import { api } from "@/lib/client";
 
 interface Member {
-  userId: number;
+  userId: string;
   email: string;
   name: string;
   role: "owner" | "member";
 }
 interface Me {
-  user: { id: number };
-  workspace: { id: number; name: string; role: "owner" | "member" } | null;
+  user: { id: string };
+  workspace: { id: string; name: string; role: "owner" | "member" } | null;
 }
 
 export default function WorkspaceSettingsPage() {

@@ -2,6 +2,7 @@ import "server-only";
 import { connection } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { getSession, type Auth, type Session } from "./auth";
+import { normalizeUuid } from "./uuid";
 import { HttpError, badRequest, forbidden, serverErrorMessage, unauthorized } from "./errors";
 
 type Ctx = { params: Promise<Record<string, string>> };
@@ -87,8 +88,12 @@ export async function body<T>(req: Request, schema: ZodType<T>): Promise<T> {
   return schema.parse(raw);
 }
 
-export function intParam(v: string | undefined | null, name = "id"): number {
-  const n = Number(v);
-  if (!Number.isInteger(n) || n <= 0) throw badRequest(`Invalid ${name}`);
-  return n;
+/**
+ * An id from the URL or query string: a UUID, returned lowercased. Anything else is a 400 before any query runs.
+ * Ids of other workspaces are still answered with 404 by src/lib/access.ts.
+ */
+export function idParam(v: string | undefined | null, name = "id"): string {
+  const id = normalizeUuid(v);
+  if (!id) throw badRequest(`Invalid ${name}`);
+  return id;
 }

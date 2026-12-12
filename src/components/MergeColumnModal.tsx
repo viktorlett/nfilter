@@ -7,14 +7,14 @@ import type { Column, View } from "@/lib/types";
 
 type Preview = {
   case: "new" | "conflict";
-  column: { id: number; name: string; type: Column["type"] };
-  target: { id: number; key: string; name: string; type: Column["type"] } | null;
+  column: { id: string; name: string; type: Column["type"] };
+  target: { id: string; key: string; name: string; type: Column["type"] } | null;
   values: number;
   filled: number;
   overwritten: number;
   unchanged: number;
   skipped: number;
-  skippedSample: { recordId: number; value: unknown; error: string }[];
+  skippedSample: { recordId: string; value: unknown; error: string }[];
   missingOptions: string[];
   typeDiffers: boolean;
 };

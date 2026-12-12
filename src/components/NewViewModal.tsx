@@ -10,7 +10,7 @@ import type { FilterGroup, SortRule, View } from "@/lib/types";
 type Props = {
   open: boolean;
   title: string;
-  databaseId: number;
+  databaseId: string;
   /** The view on screen, or null for "All rows". */
   view: View | null;
   /** What the editor shows now. */

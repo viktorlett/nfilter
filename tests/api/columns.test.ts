@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as columns from "@/app/api/databases/[id]/columns/route";
 import * as column from "@/app/api/databases/[id]/columns/[columnId]/route";
 import * as database from "@/app/api/databases/[id]/route";
@@ -8,7 +9,7 @@ import * as query from "@/app/api/databases/[id]/records/query/route";
 import { and, call, cond } from "../helpers/http";
 import { seedCustomers } from "../helpers/db";
 
-const getColumns = async (id: number) => (await call(database.GET, { params: { id } })).data.columns;
+const getColumns = async (id: string) => (await call(database.GET, { params: { id } })).data.columns;
 
 describe("POST /api/databases/:id/columns", () => {
   it("adds a column at the end", async () => {
@@ -74,7 +75,7 @@ describe("PATCH/DELETE /api/databases/:id/columns/:columnId", () => {
 
   it("returns 404 for a column of another database", async () => {
     const id = await seedCustomers();
-    const res = await call(column.DELETE, { method: "DELETE", params: { id, columnId: 999 } });
+    const res = await call(column.DELETE, { method: "DELETE", params: { id, columnId: MISSING_ID } });
     expect(res.status).toBe(404);
   });
 });

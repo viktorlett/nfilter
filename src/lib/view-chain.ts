@@ -48,16 +48,16 @@ export function stepDelta(edited: FilterGroup, saved: FilterGroup): FilterGroup 
 }
 
 export interface ChainView {
-  id: number;
+  id: string;
   name: string;
-  parentViewId: number | null;
+  parentViewId: string | null;
 }
 
 /** The views from the first step down to `viewId`, at most `max` (the nearest ones). Safe against loops. */
-export function viewChain(views: ChainView[], viewId: number, max = 10): { chain: ChainView[]; more: boolean } {
+export function viewChain(views: ChainView[], viewId: string, max = 10): { chain: ChainView[]; more: boolean } {
   const byId = new Map(views.map((v) => [v.id, v]));
   const chain: ChainView[] = [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   let cur = byId.get(viewId);
   while (cur && !seen.has(cur.id)) {
     seen.add(cur.id);

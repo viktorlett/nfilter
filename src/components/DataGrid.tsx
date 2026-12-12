@@ -19,9 +19,9 @@ export function DataGrid({
 }: {
   columns: Column[];
   records: DataRecord[];
-  selected: Set<number>;
-  onSelect: (ids: Set<number>) => void;
-  onSave: (recordId: number, key: string, value: CellValue | string) => Promise<boolean>;
+  selected: Set<string>;
+  onSelect: (ids: Set<string>) => void;
+  onSave: (recordId: string, key: string, value: CellValue | string) => Promise<boolean>;
   loading?: boolean;
   /** Shown while a view is open: adds a column that exists only in that view. */
   onAddColumn?: () => void;
@@ -29,7 +29,7 @@ export function DataGrid({
   onEditColumn?: (column: Column) => void;
 }) {
   const { t } = useI18n();
-  const [editing, setEditing] = useState<{ id: number; key: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; key: string } | null>(null);
   const allSelected = records.length > 0 && records.every((r) => selected.has(r.id));
 
   return (

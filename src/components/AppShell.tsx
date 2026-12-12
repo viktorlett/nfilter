@@ -24,12 +24,12 @@ import type { DatabaseSummary } from "@/lib/types";
 
 type Role = "owner" | "member";
 interface Me {
-  user: { id: number; email: string; name: string };
-  workspace: { id: number; name: string; role: Role } | null;
-  workspaces: { id: number; name: string; role: Role }[];
+  user: { id: string; email: string; name: string };
+  workspace: { id: string; name: string; role: Role } | null;
+  workspaces: { id: string; name: string; role: Role }[];
 }
 interface Member {
-  userId: number;
+  userId: string;
   email: string;
   name: string;
   role: Role;
@@ -173,7 +173,7 @@ function Sidebar({
   pathname: string;
 }) {
   const { t, nc } = useI18n();
-  const activeId = Number(/^\/databases\/(\d+)/.exec(pathname)?.[1]) || null;
+  const activeId = /^\/databases\/([0-9a-f-]{36})/i.exec(pathname)?.[1]?.toLowerCase() ?? null;
   const active = databases?.find((d) => d.id === activeId) ?? null;
 
   return (
@@ -332,7 +332,7 @@ function TopBar({ me, drawer, onToggleDrawer }: { me: Me | null; drawer: boolean
       if (!name?.trim()) return;
       await api("/api/workspaces", { method: "POST", json: { name } });
     } else {
-      await api("/api/auth/workspace", { method: "POST", json: { workspaceId: Number(value) } });
+      await api("/api/auth/workspace", { method: "POST", json: { workspaceId: value } });
     }
     // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- a full reload is wanted: the session or workspace changed
     window.location.assign("/"); // full reload: ids on the current page belong to the old workspace

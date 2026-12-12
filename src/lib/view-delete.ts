@@ -28,7 +28,7 @@ async function countOf(q: Promise<{ n: number }[]>): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-async function impact(tx: Db, viewId: number): Promise<ViewImpact> {
+async function impact(tx: Db, viewId: string): Promise<ViewImpact> {
   const runsOf = tx.select({ id: actionRuns.id }).from(actionRuns).where(eq(actionRuns.viewId, viewId));
   const colsOf = tx.select({ id: viewColumns.id }).from(viewColumns).where(eq(viewColumns.viewId, viewId));
   const [vc, cv, forms, templates, drafts, runs, messages, active, children] = await Promise.all([
@@ -46,7 +46,7 @@ async function impact(tx: Db, viewId: number): Promise<ViewImpact> {
 }
 
 /** What deleting the view would remove. */
-export async function viewImpact(viewId: number): Promise<ViewImpact> {
+export async function viewImpact(viewId: string): Promise<ViewImpact> {
   return impact(db(), viewId);
 }
 
@@ -54,7 +54,7 @@ export async function viewImpact(viewId: number): Promise<ViewImpact> {
  * Deletes the view and everything that belongs to it in one transaction, and says what was deleted.
  * Refused (409) while one of its sends is queued or running, so a send never loses its view half way.
  */
-export async function deleteViewWithData(viewId: number): Promise<{ deleted: Omit<ViewImpact, "activeRuns" | "childViews"> }> {
+export async function deleteViewWithData(viewId: string): Promise<{ deleted: Omit<ViewImpact, "activeRuns" | "childViews"> }> {
   return db().transaction(async (tx) => {
     // Lock the view row, so two deletes (or a delete and a new send) don't interleave.
     const [view] = await tx.select({ id: views.id }).from(views).where(eq(views.id, viewId)).for("update");
@@ -65,7 +65,7 @@ export async function deleteViewWithData(viewId: number): Promise<{ deleted: Omi
 
     const runIds = (await tx.select({ id: actionRuns.id }).from(actionRuns).where(eq(actionRuns.viewId, viewId))).map((r) => r.id);
     if (runIds.length) {
-      await tx.delete(jobs).where(and(eq(jobs.type, "action.run"), inArray(sql`CAST(JSON_EXTRACT(${jobs.payload}, '$.runId') AS UNSIGNED)`, runIds)));
+      await tx.delete(jobs).where(and(eq(jobs.type, "action.run"), inArray(sql`JSON_UNQUOTE(JSON_EXTRACT(${jobs.payload}, '$.runId'))`, runIds)));
       await tx.delete(actionMessages).where(inArray(actionMessages.runId, runIds));
       await tx.delete(actionRuns).where(inArray(actionRuns.id, runIds));
     }

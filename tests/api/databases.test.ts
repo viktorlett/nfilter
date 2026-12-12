@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as databases from "@/app/api/databases/route";
 import * as database from "@/app/api/databases/[id]/route";
 import * as views from "@/app/api/databases/[id]/views/route";
@@ -111,7 +112,7 @@ describe("/api/databases/:id", () => {
 
     it("answers 404 for a missing database or one in another workspace, and changes nothing", async () => {
       const id = await seedCustomers();
-      expect((await call(database.PATCH, { method: "PATCH", params: { id: 999 }, json: { name: "X" } })).status).toBe(404);
+      expect((await call(database.PATCH, { method: "PATCH", params: { id: MISSING_ID }, json: { name: "X" } })).status).toBe(404);
       const other = await createUser("other@example.com");
       const res = await call(database.PATCH, { method: "PATCH", params: { id }, json: { name: "Hacked" }, cookie: other.cookie });
       expect(res.status).toBe(404);
@@ -120,7 +121,7 @@ describe("/api/databases/:id", () => {
   });
 
   it("returns 404 for a missing database and 400 for a bad id", async () => {
-    expect((await call(database.GET, { params: { id: 999 } })).status).toBe(404);
+    expect((await call(database.GET, { params: { id: MISSING_ID } })).status).toBe(404);
     expect((await call(database.GET, { params: { id: "abc" } })).status).toBe(400);
   });
 

@@ -2,8 +2,8 @@
 // After changing it run `npm run db:generate` to create a migration in drizzle/, then `npm run db:migrate`.
 import {
   type AnyMySqlColumn,
-  bigint,
   boolean,
+  customType,
   decimal,
   index,
   int,
@@ -16,7 +16,25 @@ import {
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
+import { bytesToUuid, uuidToBytes, uuidv7 } from "../lib/uuid";
 import { CHANNELS, COLUMN_TYPES, FORM_PROVIDERS, INDEX_STATUSES, type ActionConfig, type CellValue, type FilterGroup, type RecordData, type RowScope, type SortRule } from "../lib/types";
+
+/**
+ * A UUID stored as BINARY(16) and read as its 36-character lowercase string (src/lib/uuid.ts). Converting here
+ * means queries built with Drizzle (eq, inArray, insert, select) take and return strings. Raw `sql` doesn't know a
+ * value is a UUID: pass ids there through `uuidSql` (src/lib/uuid-sql.ts).
+ */
+export const uuid = customType<{ data: string; driverData: Buffer }>({
+  dataType: () => "binary(16)",
+  toDriver: (value) => uuidToBytes(value),
+  fromDriver: (value) => bytesToUuid(value),
+});
+
+/** Primary key: a UUIDv7 made by the app when the row is inserted. */
+const idPk = () =>
+  uuid("id")
+    .primaryKey()
+    .$defaultFn(() => uuidv7());
 
 const createdAt = () => timestamp("created_at", { mode: "string" }).notNull().defaultNow();
 const updatedAt = () => timestamp("updated_at", { mode: "string" }).notNull().defaultNow().onUpdateNow();
@@ -26,7 +44,7 @@ const updatedAt = () => timestamp("updated_at", { mode: "string" }).notNull().de
 export const users = mysqlTable(
   "users",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
+    id: idPk(),
     /** Stored lower-cased. */
     email: varchar("email", { length: 191 }).notNull(),
     name: varchar("name", { length: 191 }).notNull(),
@@ -39,7 +57,7 @@ export const users = mysqlTable(
 
 /** A tenant. Every database (and everything under it) belongs to exactly one workspace. */
 export const workspaces = mysqlTable("workspaces", {
-  id: int("id", { unsigned: true }).autoincrement().primaryKey(),
+  id: idPk(),
   name: varchar("name", { length: 191 }).notNull(),
   createdAt: createdAt(),
 });
@@ -49,10 +67,10 @@ export const WORKSPACE_ROLES = ["owner", "member"] as const;
 export const workspaceMembers = mysqlTable(
   "workspace_members",
   {
-    workspaceId: int("workspace_id", { unsigned: true })
+    workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    userId: int("user_id", { unsigned: true })
+    userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     role: mysqlEnum("role", WORKSPACE_ROLES).notNull().default("member"),
@@ -66,11 +84,11 @@ export const sessions = mysqlTable(
   "sessions",
   {
     tokenHash: varchar("token_hash", { length: 64 }).primaryKey(),
-    userId: int("user_id", { unsigned: true })
+    userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     /** The workspace this session is working in; switched with POST /api/auth/workspace. */
-    workspaceId: int("workspace_id", { unsigned: true }).references(() => workspaces.id, { onDelete: "set null" }),
+    workspaceId: uuid("workspace_id").references(() => workspaces.id, { onDelete: "set null" }),
     expiresAt: timestamp("expires_at", { mode: "string" }).notNull(),
     createdAt: createdAt(),
   },
@@ -82,9 +100,9 @@ export const sessions = mysqlTable(
 export const databases = mysqlTable(
   "nf_databases",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
+    id: idPk(),
     /** Tenant key. Columns, rows, views and indexes are reached through their database, so this one key scopes them all. */
-    workspaceId: int("workspace_id", { unsigned: true })
+    workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     name: varchar("name", { length: 191 }).notNull(),
@@ -99,8 +117,8 @@ export const databases = mysqlTable(
 export const columns = mysqlTable(
   "nf_columns",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-    databaseId: int("database_id", { unsigned: true })
+    id: idPk(),
+    databaseId: uuid("database_id")
       .notNull()
       .references(() => databases.id, { onDelete: "cascade" }),
     name: varchar("name", { length: 191 }).notNull(),
@@ -121,8 +139,8 @@ export const columns = mysqlTable(
 export const records = mysqlTable(
   "records",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    databaseId: int("database_id", { unsigned: true })
+    id: idPk(),
+    databaseId: uuid("database_id")
       .notNull()
       .references(() => databases.id, { onDelete: "cascade" }),
     data: json("data").$type<RecordData>().notNull(),
@@ -143,10 +161,10 @@ export const records = mysqlTable(
 export const recordIndex = mysqlTable(
   "record_index",
   {
-    recordId: bigint("record_id", { mode: "number", unsigned: true })
+    recordId: uuid("record_id")
       .notNull()
       .references(() => records.id, { onDelete: "cascade" }),
-    columnId: int("column_id", { unsigned: true })
+    columnId: uuid("column_id")
       .notNull()
       .references(() => columns.id, { onDelete: "cascade" }),
     /** number columns */
@@ -168,7 +186,7 @@ export const recordIndex = mysqlTable(
 export const jobs = mysqlTable(
   "jobs",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
+    id: idPk(),
     type: varchar("type", { length: 64 }).notNull(),
     payload: json("payload").$type<Record<string, unknown>>().notNull(),
     status: mysqlEnum("status", ["queued", "running", "completed", "failed"]).notNull().default("queued"),
@@ -185,15 +203,15 @@ export const jobs = mysqlTable(
 
 /** Saved views: a named filter + sort over a database. */
 export const views = mysqlTable("nf_views", {
-  id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-  databaseId: int("database_id", { unsigned: true })
+  id: idPk(),
+  databaseId: uuid("database_id")
     .notNull()
     .references(() => databases.id, { onDelete: "cascade" }),
   name: varchar("name", { length: 191 }).notNull(),
   filter: json("filter").$type<FilterGroup>().notNull(),
   sorts: json("sorts").$type<SortRule[]>().notNull(),
   /** The view this one was made from as its next step (see src/lib/view-chain.ts). Set once, never changed. */
-  parentViewId: int("parent_view_id", { unsigned: true }).references((): AnyMySqlColumn => views.id, { onDelete: "set null" }),
+  parentViewId: uuid("parent_view_id").references((): AnyMySqlColumn => views.id, { onDelete: "set null" }),
   /** Snapshot of the parent's filter when this step was made: the locked first half of `filter`. */
   parentFilter: json("parent_filter").$type<FilterGroup>(),
   /** Keep only the first N rows of the filter, in the view's sort order (null: every row). */
@@ -211,8 +229,8 @@ export const views = mysqlTable("nf_views", {
 export const viewColumns = mysqlTable(
   "nf_view_columns",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-    viewId: int("view_id", { unsigned: true })
+    id: idPk(),
+    viewId: uuid("view_id")
       .notNull()
       .references(() => views.id, { onDelete: "cascade" }),
     name: varchar("name", { length: 191 }).notNull(),
@@ -229,10 +247,10 @@ export const viewColumns = mysqlTable(
 export const viewCellValues = mysqlTable(
   "nf_view_cell_values",
   {
-    columnId: int("column_id", { unsigned: true })
+    columnId: uuid("column_id")
       .notNull()
       .references(() => viewColumns.id, { onDelete: "cascade" }),
-    recordId: bigint("record_id", { mode: "number", unsigned: true })
+    recordId: uuid("record_id")
       .notNull()
       .references(() => records.id, { onDelete: "cascade" }),
     value: json("value").$type<CellValue>().notNull(),
@@ -247,8 +265,8 @@ export const viewCellValues = mysqlTable(
 export const viewForms = mysqlTable(
   "nf_view_forms",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-    viewId: int("view_id", { unsigned: true })
+    id: idPk(),
+    viewId: uuid("view_id")
       .notNull()
       .references(() => views.id, { onDelete: "cascade" }),
     name: varchar("name", { length: 191 }).notNull(),
@@ -267,18 +285,18 @@ export const viewForms = mysqlTable(
 export const emailTemplates = mysqlTable(
   "nf_email_templates",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-    workspaceId: int("workspace_id", { unsigned: true })
+    id: idPk(),
+    workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    viewId: int("view_id", { unsigned: true }).references(() => views.id, { onDelete: "cascade" }),
+    viewId: uuid("view_id").references(() => views.id, { onDelete: "cascade" }),
     /** The form {{form_link}} points to; it belongs to the template's view. */
-    formId: int("form_id", { unsigned: true }).references(() => viewForms.id, { onDelete: "set null" }),
+    formId: uuid("form_id").references(() => viewForms.id, { onDelete: "set null" }),
     name: varchar("name", { length: 191 }).notNull(),
     channel: mysqlEnum("channel", CHANNELS).notNull().default("email"),
     subject: varchar("subject", { length: 500 }),
     body: text("body").notNull(),
-    createdBy: int("created_by", { unsigned: true }).references(() => users.id, { onDelete: "set null" }),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -289,21 +307,21 @@ export const emailTemplates = mysqlTable(
 export const actionRuns = mysqlTable(
   "action_runs",
   {
-    id: int("id", { unsigned: true }).autoincrement().primaryKey(),
-    viewId: int("view_id", { unsigned: true }).references(() => views.id, { onDelete: "set null" }),
-    databaseId: int("database_id", { unsigned: true })
+    id: idPk(),
+    viewId: uuid("view_id").references(() => views.id, { onDelete: "set null" }),
+    databaseId: uuid("database_id")
       .notNull()
       .references(() => databases.id, { onDelete: "cascade" }),
     /** Copied from the database, so the outbox lists a workspace's runs without a join. */
-    workspaceId: int("workspace_id", { unsigned: true })
+    workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
     /** Who started the run. */
-    userId: int("user_id", { unsigned: true }).references(() => users.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id, { onDelete: "set null" }),
     /** The name the user gave the action, e.g. "December newsletter". */
     name: varchar("name", { length: 191 }).notNull().default(""),
     /** The template the message started from; the message itself is kept in config. */
-    templateId: int("template_id", { unsigned: true }).references(() => emailTemplates.id, { onDelete: "set null" }),
+    templateId: uuid("template_id").references(() => emailTemplates.id, { onDelete: "set null" }),
     channel: mysqlEnum("channel", CHANNELS).notNull(),
     provider: varchar("provider", { length: 64 }).notNull(),
     /** "draft": saved with Save, not sent; it gets its audience, forms and provider when it is sent. */
@@ -329,11 +347,11 @@ export const actionRuns = mysqlTable(
 export const actionMessages = mysqlTable(
   "action_messages",
   {
-    id: bigint("id", { mode: "number", unsigned: true }).autoincrement().primaryKey(),
-    runId: int("run_id", { unsigned: true })
+    id: idPk(),
+    runId: uuid("run_id")
       .notNull()
       .references(() => actionRuns.id, { onDelete: "cascade" }),
-    recordId: bigint("record_id", { mode: "number", unsigned: true }),
+    recordId: uuid("record_id"),
     recipient: varchar("recipient", { length: 255 }),
     subject: varchar("subject", { length: 500 }),
     body: text("body"),

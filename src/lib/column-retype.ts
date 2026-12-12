@@ -11,6 +11,7 @@ import { clearIndexRows, enableIndex, isIndexable, jsonPath } from "./indexing";
 import { getColumns } from "./repo";
 import { planRetype, retypeViewFilters, suggestSelectOptions, type CellProblem, type RetypeColumn } from "./column-type";
 import type { CellValue, ColumnType, IndexStatus } from "./types";
+import { uuidSql } from "./uuid-sql";
 
 export interface RetypeInput {
   type: ColumnType;
@@ -50,14 +51,14 @@ const WRITE_BATCH = 500;
 const dedupe = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
 
 /** Every row's value of the column, in id order, read in batches. */
-async function readValues(databaseId: number, key: string): Promise<{ recordId: number; value: CellValue }[]> {
-  const out: { recordId: number; value: CellValue }[] = [];
-  for (let last = 0; ; ) {
+async function readValues(databaseId: string, key: string): Promise<{ recordId: string; value: CellValue }[]> {
+  const out: { recordId: string; value: CellValue }[] = [];
+  for (let last: string | null = null; ; ) {
     const rows = await db()
       // As JSON text, so a string like "42" can't be mistaken for the number 42 by the driver's own JSON parsing.
       .select({ id: records.id, value: sql<string | null>`CAST(JSON_EXTRACT(${records.data}, ${jsonPath(key)}) AS CHAR)` })
       .from(records)
-      .where(and(eq(records.databaseId, databaseId), gt(records.id, last)))
+      .where(and(eq(records.databaseId, databaseId), last === null ? undefined : gt(records.id, last)))
       .orderBy(asc(records.id))
       .limit(READ_BATCH);
     for (const r of rows) out.push({ recordId: r.id, value: parseJson(r.value) });
@@ -71,7 +72,7 @@ function parseJson(v: string | null): CellValue {
   return v === null ? null : (JSON.parse(v) as CellValue);
 }
 
-export async function retypeColumn(databaseId: number, columnId: number, input: RetypeInput): Promise<RetypeReport> {
+export async function retypeColumn(databaseId: string, columnId: string, input: RetypeInput): Promise<RetypeReport> {
   const col = (await getColumns(databaseId)).find((c) => c.id === columnId);
   if (!col) throw notFound("Column not found");
   const dryRun = !!input.dryRun;
@@ -139,7 +140,7 @@ export async function retypeColumn(databaseId: number, columnId: number, input: 
       .where(eq(columnsT.id, columnId));
     for (let i = 0; i < writes.length; i += WRITE_BATCH) {
       const batch = writes.slice(i, i + WRITE_BATCH);
-      const cases: SQL[] = batch.map((w) => sql`WHEN ${w.recordId} THEN CAST(${JSON.stringify(w.value)} AS JSON)`);
+      const cases: SQL[] = batch.map((w) => sql`WHEN ${uuidSql(w.recordId)} THEN CAST(${JSON.stringify(w.value)} AS JSON)`);
       await tx
         .update(records)
         .set({ data: sql`JSON_SET(${records.data}, ${jsonPath(col.key)}, CASE ${records.id} ${sql.join(cases, sql` `)} END)` })

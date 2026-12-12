@@ -26,7 +26,7 @@ const hashToken = (token: string) => createHash("sha256").update(token).digest("
 const newToken = () => randomBytes(24).toString("base64url");
 
 /** All columns a form can use while the view is open: the database's, then the view's own. */
-async function viewAndColumns(viewId: number): Promise<{ view: View; databaseColumns: Column[]; all: Column[] }> {
+async function viewAndColumns(viewId: string): Promise<{ view: View; databaseColumns: Column[]; all: Column[] }> {
   const view = await getView(viewId);
   const databaseColumns = await getColumns(view.databaseId);
   return { view, databaseColumns, all: [...databaseColumns, ...view.columns] };
@@ -45,14 +45,14 @@ function checkFormInput(input: FormInput, columns: Column[]): FormInput {
   return { ...input, formUrl: url.url };
 }
 
-export async function getForm(viewId: number, formId: number): Promise<ViewForm & { databaseId: number }> {
+export async function getForm(viewId: string, formId: string): Promise<ViewForm & { databaseId: string }> {
   const [row] = await db().select().from(viewForms).where(and(eq(viewForms.id, formId), eq(viewForms.viewId, viewId)));
   if (!row) throw notFound("Form not found");
   return { ...toViewForm(row), databaseId: (await getView(viewId)).databaseId };
 }
 
 /** Creates a form. The webhook token is returned only here (and on rotation); only its hash is stored. */
-export async function createForm(viewId: number, input: FormInput): Promise<ViewForm & { token: string }> {
+export async function createForm(viewId: string, input: FormInput): Promise<ViewForm & { token: string }> {
   const { view, all } = await viewAndColumns(viewId);
   if (view.forms.length >= MAX_VIEW_FORMS) throw badRequest(
       MAX_VIEW_FORMS === 1 ? "This view already has a form. Edit or delete it to link another one." : `A view can have at most ${MAX_VIEW_FORMS} forms`,
@@ -71,7 +71,7 @@ export async function createForm(viewId: number, input: FormInput): Promise<View
   return { ...(await getForm(viewId, id)), token };
 }
 
-export async function updateForm(viewId: number, formId: number, input: Partial<FormInput>): Promise<ViewForm> {
+export async function updateForm(viewId: string, formId: string, input: Partial<FormInput>): Promise<ViewForm> {
   const form = await getForm(viewId, formId);
   const { view, all } = await viewAndColumns(viewId);
   if (input.name && view.forms.some((f) => f.id !== formId && f.name.toLowerCase() === input.name!.toLowerCase())) {
@@ -85,13 +85,13 @@ export async function updateForm(viewId: number, formId: number, input: Partial<
   return getForm(viewId, formId);
 }
 
-export async function deleteForm(viewId: number, formId: number) {
+export async function deleteForm(viewId: string, formId: string) {
   await getForm(viewId, formId);
   await db().delete(viewForms).where(eq(viewForms.id, formId));
 }
 
 /** Replaces the webhook token: the old one stops working at once. */
-export async function rotateFormToken(viewId: number, formId: number): Promise<string> {
+export async function rotateFormToken(viewId: string, formId: string): Promise<string> {
   await getForm(viewId, formId);
   const token = newToken();
   await db().update(viewForms).set({ tokenHash: hashToken(token) }).where(eq(viewForms.id, formId));
@@ -121,8 +121,8 @@ export interface ResponsesReport {
 const PREVIEW_ROWS = 10;
 
 /** Every row of the view (its filter and row limit applied), by normalized identifier. */
-async function rowsByIdentifier(view: View, identifierKey: string): Promise<Map<string, number[]>> {
-  const map = new Map<string, number[]>();
+async function rowsByIdentifier(view: View, identifierKey: string): Promise<Map<string, string[]>> {
+  const map = new Map<string, string[]>();
   for await (const batch of iterateRecords(view.databaseId, view.filter, view.sorts, { viewId: view.id, batchSize: 2000, limit: view.rowLimit })) {
     for (const r of batch) {
       const id = normalizeIdentifier(r.data[identifierKey]);
@@ -141,8 +141,8 @@ async function rowsByIdentifier(view: View, identifierKey: string): Promise<Map<
  * that match no view column become new view columns (type guessed from the answers). The latest response wins.
  */
 export async function importResponses(
-  viewId: number,
-  formId: number,
+  viewId: string,
+  formId: string,
   text: string,
   opts: { dryRun: boolean; createColumns: boolean },
 ): Promise<ResponsesReport> {
@@ -188,8 +188,8 @@ export async function importResponses(
 }
 
 /** Turns responses into cell values: the last response for a row and question wins. */
-function collectCells(plan: ResponsePlan, byId: Map<string, number[]>, identifier: Column) {
-  const latest = new Map<string, { recordId: number; header: string; value: CellValue }>();
+function collectCells(plan: ResponsePlan, byId: Map<string, string[]>, identifier: Column) {
+  const latest = new Map<string, { recordId: string; header: string; value: CellValue }>();
   const skipped: SkippedRow[] = [];
   const matched: ResponsesReport["preview"] = [];
   for (const row of plan.rows) {
@@ -226,7 +226,7 @@ function collectCells(plan: ResponsePlan, byId: Map<string, number[]>, identifie
 export async function submitResponse(
   token: string,
   input: { identifier: string; answers: Record<string, unknown> },
-): Promise<{ recordIds: number[]; updated: number; ignored: string[] }> {
+): Promise<{ recordIds: string[]; updated: number; ignored: string[] }> {
   if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) throw notFound("Form not found");
   const [row] = await db().select().from(viewForms).where(eq(viewForms.tokenHash, hashToken(token)));
   if (!row) throw notFound("Form not found");

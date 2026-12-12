@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { buildFormLink, checkFormUrl, detectProvider, formLinkValues, formPlaceholders, formsForRun, parseGooglePrefill } from "@/lib/forms";
 
 const GOOGLE = "https://docs.google.com/forms/d/e/1FAIpQLSf_abc/viewform";
@@ -88,17 +89,17 @@ describe("form placeholders", () => {
 });
 
 describe("formsForRun", () => {
-  const f = (id: number, key: string) => ({ id, viewId: 1, name: key, key, provider: "other" as const, formUrl: `https://a.test/${key}`, identifierKey: "email", prefill: {}, createdAt: "" });
+  const f = (n: number, key: string) => ({ id: tid(n), viewId: tid(1), name: key, key, provider: "other" as const, formUrl: `https://a.test/${key}`, identifierKey: "email", prefill: {}, createdAt: "" });
 
   it("puts the template's form first, so {{form_link}} opens it", () => {
     const forms = [f(1, "a"), f(2, "b")];
-    expect(formsForRun(forms, 2).map((x) => x.key)).toEqual(["b", "a"]);
-    expect(formLinkValues(formsForRun(forms, 2), {}).form_link).toBe("https://a.test/b");
+    expect(formsForRun(forms, tid(2)).map((x) => x.key)).toEqual(["b", "a"]);
+    expect(formLinkValues(formsForRun(forms, tid(2)), {}).form_link).toBe("https://a.test/b");
   });
 
   it("keeps the view's order without a linked form or when it is gone, and keeps only what a run needs", () => {
     expect(formsForRun([f(1, "a"), f(2, "b")], null).map((x) => x.key)).toEqual(["a", "b"]);
-    expect(formsForRun([f(1, "a")], 9).map((x) => x.key)).toEqual(["a"]);
+    expect(formsForRun([f(1, "a")], tid(9)).map((x) => x.key)).toEqual(["a"]);
     expect(formsForRun([f(1, "a")], null)[0]).toEqual({ key: "a", provider: "other", formUrl: "https://a.test/a", prefill: {} });
   });
 });

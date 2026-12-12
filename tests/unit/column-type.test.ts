@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import {
   columnNamesFromHeader,
   conditionFits,
@@ -57,19 +58,19 @@ describe("convertCell", () => {
 describe("planRetype", () => {
   it("lists only the values that change, and those that don't fit", () => {
     const plan = planRetype(col("number"), [
-      { recordId: 1, value: "42" },
-      { recordId: 2, value: 7 },
-      { recordId: 3, value: null },
-      { recordId: 4, value: "abc" },
-      { recordId: 5, value: undefined },
+      { recordId: tid(1), value: "42" },
+      { recordId: tid(2), value: 7 },
+      { recordId: tid(3), value: null },
+      { recordId: tid(4), value: "abc" },
+      { recordId: tid(5), value: undefined },
     ]);
-    expect(plan.changes).toEqual([{ recordId: 1, value: 42 }]);
-    expect(plan.problems).toEqual([{ recordId: 4, value: "abc", error: '"abc" is not a number' }]);
+    expect(plan.changes).toEqual([{ recordId: tid(1), value: 42 }]);
+    expect(plan.problems).toEqual([{ recordId: tid(4), value: "abc", error: '"abc" is not a number' }]);
   });
 
   it("writes a missing value as null only when it changes", () => {
-    expect(planRetype(col("boolean"), [{ recordId: 1, value: undefined }]).changes).toEqual([{ recordId: 1, value: false }]);
-    expect(planRetype(col("text"), [{ recordId: 1, value: undefined }]).changes).toEqual([]);
+    expect(planRetype(col("boolean"), [{ recordId: tid(1), value: undefined }]).changes).toEqual([{ recordId: tid(1), value: false }]);
+    expect(planRetype(col("text"), [{ recordId: tid(1), value: undefined }]).changes).toEqual([]);
   });
 });
 

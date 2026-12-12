@@ -19,12 +19,12 @@ afterEach(() => vi.restoreAllMocks());
 async function setup() {
   const id = await seedCustomers();
   const viewId = (await call(views.POST, { method: "POST", params: { id }, json: { name: "Pro", filter: and(cond("plan", "equals", "Pro")), sorts: [] } })).data
-    .id as number;
+    .id as string;
   return { id, viewId };
 }
 const SMS = { channel: "sms", recipientKey: "phone", body: "Hi {{full_name}}" };
-const save = (viewId: number, json: object = {}) => call(actions.POST, { method: "POST", url: "/?save=1", params: { viewId }, json: { ...SMS, name: "Later", ...json } });
-const sendDraft = (runId: number) => call(send.POST, { method: "POST", params: { runId } });
+const save = (viewId: string, json: object = {}) => call(actions.POST, { method: "POST", url: "/?save=1", params: { viewId }, json: { ...SMS, name: "Later", ...json } });
+const sendDraft = (runId: string) => call(send.POST, { method: "POST", params: { runId } });
 
 describe("saved actions", () => {
   it("Save stores the action without sending anything", async () => {
@@ -66,7 +66,7 @@ describe("saved actions", () => {
     expect(sent.status).toBe(200);
     expect(sent.data).toMatchObject({ id: draft.id, name: "Pro hello", status: "completed", provider: "mock", sent: 3 });
     expect(spy.mock.calls.map((c) => c[0].body).sort()).toEqual(["Hello An Nguyen", "Hello Dung Pham", "Hello Hoa Mai"]);
-    expect((await call(runs.GET)).data.map((r: { id: number }) => r.id)).toEqual([draft.id]);
+    expect((await call(runs.GET)).data.map((r: { id: string }) => r.id)).toEqual([draft.id]);
     expect((await call(runs.GET, { url: "/?status=draft" })).data).toEqual([]);
     // Sent: it can't be sent, edited or deleted again.
     expect((await sendDraft(draft.id)).status).toBe(409);

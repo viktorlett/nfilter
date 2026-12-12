@@ -7,8 +7,8 @@ export const INDEX_STATUSES = ["none", "building", "ready", "failed"] as const;
 export type IndexStatus = (typeof INDEX_STATUSES)[number];
 
 export interface Column {
-  id: number;
-  databaseId: number;
+  id: string;
+  databaseId: string;
   name: string;
   key: string;
   type: ColumnType;
@@ -18,14 +18,14 @@ export interface Column {
   indexStatus: IndexStatus;
   indexError: string | null;
   /** Set on view columns: columns that exist only in this saved view. Their values are stored per view. */
-  viewId?: number;
+  viewId?: string;
 }
 
 export type CellValue = string | number | boolean | null;
 export type RecordData = Record<string, CellValue>;
 
 export interface DataRecord {
-  id: number;
+  id: string;
   data: RecordData;
   createdAt: string;
   /** Values of the view's own columns, when the rows were read for a view. */
@@ -33,7 +33,7 @@ export interface DataRecord {
 }
 
 export interface DatabaseSummary {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
   createdAt: string;
@@ -42,7 +42,7 @@ export interface DatabaseSummary {
 }
 
 export interface DatabaseDetail {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
   columns: Column[];
@@ -103,13 +103,13 @@ export interface RowScope {
 }
 
 export interface View {
-  id: number;
-  databaseId: number;
+  id: string;
+  databaseId: string;
   name: string;
   filter: FilterGroup;
   sorts: SortRule[];
   /** The view this one was made from as its next step, or null (also once that view is deleted). */
-  parentViewId: number | null;
+  parentViewId: string | null;
   /** For a step view: the locked, inherited first half of `filter` (src/lib/view-chain.ts). */
   parentFilter: FilterGroup | null;
   /** Only the first N rows of the filter, in sort order; null for every row. */
@@ -187,8 +187,8 @@ export type FormProvider = (typeof FORM_PROVIDERS)[number];
 
 /** A Google / Microsoft / other form linked to a view. Its answers fill the view's own columns. */
 export interface ViewForm {
-  id: number;
-  viewId: number;
+  id: string;
+  viewId: string;
   name: string;
   /** Used in {{form_link:key}}; the view's first form is also {{form_link}}. */
   key: string;
@@ -206,10 +206,10 @@ export const MAX_VIEW_FORMS = 1;
 
 /** A saved message (email, SMS or WhatsApp): for the whole workspace, or only for one view. */
 export interface MessageTemplate {
-  id: number;
-  viewId: number | null;
+  id: string;
+  viewId: string | null;
   /** The view form {{form_link}} points to (view templates only). */
-  formId: number | null;
+  formId: string | null;
   formName: string | null;
   name: string;
   channel: Channel;
@@ -219,7 +219,7 @@ export interface MessageTemplate {
   updatedAt: string;
   /** For view templates: where the view is. */
   viewName: string | null;
-  databaseId: number | null;
+  databaseId: string | null;
 }
 
 export const CHANNELS = ["email", "sms", "whatsapp"] as const;
@@ -246,15 +246,15 @@ export const RUN_STATUSES = ["draft", "queued", "running", "completed", "failed"
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 export interface ActionRun {
-  id: number;
+  id: string;
   /** The name the user gave the action. */
   name: string;
   /** The template it started from, while that template exists. */
-  templateId: number | null;
+  templateId: string | null;
   templateName: string | null;
-  viewId: number | null;
+  viewId: string | null;
   viewName: string | null;
-  databaseId: number;
+  databaseId: string;
   databaseName: string;
   channel: Channel;
   provider: string;
@@ -270,8 +270,8 @@ export interface ActionRun {
 }
 
 export interface ActionMessage {
-  id: number;
-  recordId: number | null;
+  id: string;
+  recordId: string | null;
   recipient: string | null;
   subject: string | null;
   body: string | null;

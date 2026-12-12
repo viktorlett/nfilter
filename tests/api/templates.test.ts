@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import * as views from "@/app/api/databases/[id]/views/route";
 import * as view from "@/app/api/views/[viewId]/route";
 import * as viewColumns from "@/app/api/views/[viewId]/columns/route";
@@ -18,7 +19,7 @@ afterEach(() => vi.restoreAllMocks());
 
 async function setup() {
   const id = await seedCustomers();
-  const mk = async (name: string) => (await call(views.POST, { method: "POST", params: { id }, json: { name, filter: and(), sorts: [] } })).data.id as number;
+  const mk = async (name: string) => (await call(views.POST, { method: "POST", params: { id }, json: { name, filter: and(), sorts: [] } })).data.id as string;
   return { id, viewId: await mk("Paid"), otherViewId: await mk("Free") };
 }
 const create = (json: object) =>
@@ -91,12 +92,12 @@ describe("message templates", () => {
 
   it("refuses a view that doesn't exist", async () => {
     await setup();
-    expect((await create({ viewId: 999999 })).status).toBe(404);
+    expect((await create({ viewId: MISSING_ID })).status).toBe(404);
   });
 });
 
 describe("templates linked to a form", () => {
-  const linkForm = (viewId: number, name = "Survey") =>
+  const linkForm = (viewId: string, name = "Survey") =>
     call(forms.POST, { method: "POST", params: { viewId }, json: { name, provider: "other", formUrl: `https://tally.so/r/${name}`, identifierKey: "email" } });
 
   it("links a form of its own view, shows it, and loses the link when the form is deleted", async () => {
@@ -123,7 +124,7 @@ describe("templates linked to a form", () => {
     expect((await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: ws.id }, json: { formId: mine.id } })).status).toBe(400);
     const vt = (await create({ name: "Mine", viewId })).data;
     expect((await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: vt.id }, json: { formId: other.id } })).status).toBe(400);
-    expect((await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: vt.id }, json: { formId: 999999 } })).status).toBe(400);
+    expect((await call(templateRoute.PATCH, { method: "PATCH", params: { templateId: vt.id }, json: { formId: MISSING_ID } })).status).toBe(400);
   });
 });
 
@@ -149,10 +150,10 @@ describe("named actions from a template", () => {
     const { viewId, otherViewId } = await setup();
     const other = (await create({ viewId: otherViewId, channel: "sms", subject: null, body: "x" })).data;
     const email = (await create({ name: "Mail", viewId })).data;
-    const start = (templateId: number) => call(actions.POST, { method: "POST", params: { viewId }, json: { channel: "sms", recipientKey: "phone", body: "x", templateId } });
+    const start = (templateId: string) => call(actions.POST, { method: "POST", params: { viewId }, json: { channel: "sms", recipientKey: "phone", body: "x", templateId } });
     expect((await start(other.id)).data.error).toBe("That template belongs to another view");
     expect((await start(email.id)).data.error).toBe("That template is for Email, not SMS");
-    expect((await start(999999)).status).toBe(404);
+    expect((await start(MISSING_ID)).status).toBe(404);
     // Another workspace can't use this workspace's template, even on its own view.
     const intruder = await createUser("intruder@example.com");
     const theirDb = await seedCustomers({ workspaceId: intruder.workspaceId });
@@ -165,7 +166,7 @@ describe("named actions from a template", () => {
       cookie: intruder.cookie,
     });
     expect(stolen.status).toBe(404);
-    const theirForm = await call(templates.POST, { method: "POST", json: { name: "T", channel: "sms", body: "x", viewId, formId: 1 }, cookie: intruder.cookie });
+    const theirForm = await call(templates.POST, { method: "POST", json: { name: "T", channel: "sms", body: "x", viewId, formId: MISSING_ID }, cookie: intruder.cookie });
     expect(theirForm.status).toBe(404);
     expect((await call(runs.GET)).data).toEqual([]);
   });

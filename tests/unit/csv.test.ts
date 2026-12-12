@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { tid } from "../helpers/ids";
 import { parseCsvForDatabase, readCsvHeader, recordsToCsvChunk, templateCsv } from "@/lib/csv";
 import type { Column } from "@/lib/types";
 
 const COLUMNS: Column[] = [
-  { id: 1, databaseId: 1, name: "Full name", key: "full_name", type: "text", required: true, options: [], position: 0, indexStatus: "none", indexError: null },
-  { id: 2, databaseId: 1, name: "Email", key: "email", type: "email", required: false, options: [], position: 1, indexStatus: "none", indexError: null },
-  { id: 3, databaseId: 1, name: "Plan", key: "plan", type: "select", required: false, options: ["Free", "Pro"], position: 2, indexStatus: "none", indexError: null },
-  { id: 4, databaseId: 1, name: "Active", key: "active", type: "boolean", required: false, options: [], position: 3, indexStatus: "none", indexError: null },
+  { id: tid(1), databaseId: tid(1), name: "Full name", key: "full_name", type: "text", required: true, options: [], position: 0, indexStatus: "none", indexError: null },
+  { id: tid(2), databaseId: tid(1), name: "Email", key: "email", type: "email", required: false, options: [], position: 1, indexStatus: "none", indexError: null },
+  { id: tid(3), databaseId: tid(1), name: "Plan", key: "plan", type: "select", required: false, options: ["Free", "Pro"], position: 2, indexStatus: "none", indexError: null },
+  { id: tid(4), databaseId: tid(1), name: "Active", key: "active", type: "boolean", required: false, options: [], position: 3, indexStatus: "none", indexError: null },
 ];
 
 describe("parseCsvForDatabase", () => {
@@ -121,7 +122,7 @@ describe("parseCsvForDatabase", () => {
 });
 
 describe("parseCsvForDatabase, positional", () => {
-  const text = (name: string, key: string, position: number): Column => ({ ...COLUMNS[0], id: -(position + 1), name, key, required: false, position });
+  const text = (name: string, key: string, position: number): Column => ({ ...COLUMNS[0], id: `draft-${position + 1}`, name, key, required: false, position });
   const cols = [text("Email", "email", 0), text("Email 2", "email_2", 1)];
 
   it("reads each header position into the column at that position, without matching names", () => {
@@ -164,7 +165,7 @@ describe("templateCsv", () => {
 
 describe("recordsToCsvChunk", () => {
   it("writes headers once and quotes values that need it", () => {
-    const records = [{ id: 1, createdAt: "", data: { full_name: 'An "A", Jr', email: null, plan: "Pro", active: true } }];
+    const records = [{ id: tid(1), createdAt: "", data: { full_name: 'An "A", Jr', email: null, plan: "Pro", active: true } }];
     expect(recordsToCsvChunk(COLUMNS, records, true)).toBe(
       'Full name,Email,Plan,Active\r\n"An ""A"", Jr",,Pro,true\r\n',
     );

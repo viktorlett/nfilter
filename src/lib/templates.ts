@@ -26,7 +26,7 @@ const select = () =>
     .leftJoin(views, eq(views.id, emailTemplates.viewId))
     .leftJoin(viewForms, eq(viewForms.id, emailTemplates.formId));
 
-const toTemplate = (r: { t: Row; viewName: string | null; databaseId: number | null; formName: string | null }): MessageTemplate => ({
+const toTemplate = (r: { t: Row; viewName: string | null; databaseId: string | null; formName: string | null }): MessageTemplate => ({
   id: r.t.id,
   viewId: r.t.viewId,
   formId: r.t.formId,
@@ -42,7 +42,7 @@ const toTemplate = (r: { t: Row; viewName: string | null; databaseId: number | n
 });
 
 /** The workspace's templates; with a view, only the workspace-wide ones and that view's. */
-export async function listTemplates(workspaceId: number, viewId?: number): Promise<MessageTemplate[]> {
+export async function listTemplates(workspaceId: string, viewId?: string): Promise<MessageTemplate[]> {
   const scope: SQL | undefined = viewId ? or(isNull(emailTemplates.viewId), eq(emailTemplates.viewId, viewId)) : undefined;
   const rows = await select()
     .where(and(eq(emailTemplates.workspaceId, workspaceId), scope))
@@ -50,7 +50,7 @@ export async function listTemplates(workspaceId: number, viewId?: number): Promi
   return rows.map(toTemplate);
 }
 
-export async function getTemplate(workspaceId: number, id: number): Promise<MessageTemplate> {
+export async function getTemplate(workspaceId: string, id: string): Promise<MessageTemplate> {
   const [row] = await select().where(and(eq(emailTemplates.id, id), eq(emailTemplates.workspaceId, workspaceId)));
   if (!row) throw notFound("Template not found");
   return toTemplate(row);
@@ -60,7 +60,7 @@ export async function getTemplate(workspaceId: number, id: number): Promise<Mess
  * A view template may only use that view's placeholders (database columns, view columns, form links), the
  * same rule a send applies. Workspace templates can't be checked against columns until they are used.
  */
-async function checkPlaceholders(viewId: number | null, subject: string | null | undefined, body: string) {
+async function checkPlaceholders(viewId: string | null, subject: string | null | undefined, body: string) {
   if (!viewId) return;
   const view = await getView(viewId);
   const known = [...(await getColumns(view.databaseId)), ...view.columns].map((c) => c.key).concat(formPlaceholders(view.forms));
@@ -69,14 +69,14 @@ async function checkPlaceholders(viewId: number | null, subject: string | null |
 }
 
 /** A template links only a form of its own view. */
-async function checkForm(viewId: number | null, formId: number | null) {
+async function checkForm(viewId: string | null, formId: string | null) {
   if (!formId) return;
   if (!viewId) throw badRequest("Only a template saved for a view can link a form");
   const view = await getView(viewId);
   if (!view.forms.some((f) => f.id === formId)) throw badRequest("That form isn't linked to this view");
 }
 
-async function checkName(workspaceId: number, viewId: number | null, name: string, exceptId?: number) {
+async function checkName(workspaceId: string, viewId: string | null, name: string, exceptId?: string) {
   const same = await db()
     .select({ id: emailTemplates.id, name: emailTemplates.name })
     .from(emailTemplates)
@@ -87,9 +87,9 @@ async function checkName(workspaceId: number, viewId: number | null, name: strin
 }
 
 export async function createTemplate(
-  workspaceId: number,
-  userId: number | null,
-  input: { name: string; channel: Channel; subject?: string | null; body: string; viewId?: number | null; formId?: number | null },
+  workspaceId: string,
+  userId: string | null,
+  input: { name: string; channel: Channel; subject?: string | null; body: string; viewId?: string | null; formId?: string | null },
 ): Promise<MessageTemplate> {
   const viewId = input.viewId ?? null;
   const formId = input.formId ?? null;
@@ -106,9 +106,9 @@ export async function createTemplate(
 }
 
 export async function updateTemplate(
-  workspaceId: number,
-  id: number,
-  input: { name?: string; subject?: string | null; body?: string; formId?: number | null },
+  workspaceId: string,
+  id: string,
+  input: { name?: string; subject?: string | null; body?: string; formId?: string | null },
 ): Promise<MessageTemplate> {
   const current = await getTemplate(workspaceId, id);
   const next = {
@@ -126,7 +126,7 @@ export async function updateTemplate(
   return getTemplate(workspaceId, id);
 }
 
-export async function deleteTemplate(workspaceId: number, id: number) {
+export async function deleteTemplate(workspaceId: string, id: string) {
   const [res] = await db().delete(emailTemplates).where(and(eq(emailTemplates.id, id), eq(emailTemplates.workspaceId, workspaceId)));
   if (!res.affectedRows) throw notFound("Template not found");
 }

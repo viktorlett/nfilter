@@ -1,5 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
+import { uuidSql } from "@/lib/uuid-sql";
+import { MISSING_ID } from "../helpers/ids";
 import * as columns from "@/app/api/databases/[id]/columns/route";
 import * as columnIndex from "@/app/api/databases/[id]/columns/[columnId]/index/route";
 import * as column from "@/app/api/databases/[id]/columns/[columnId]/route";
@@ -17,19 +19,19 @@ import { runPendingJobs } from "@/lib/worker";
 import { and, call, cond, csvForm } from "../helpers/http";
 import { buildAllIndexes, seedCustomers, setAllIndexes } from "../helpers/db";
 
-const getColumns = async (id: number) => (await call(database.GET, { params: { id } })).data.columns;
-const col = async (id: number, key: string) => (await getColumns(id)).find((c: { key: string }) => c.key === key);
+const getColumns = async (id: string) => (await call(database.GET, { params: { id } })).data.columns;
+const col = async (id: string, key: string) => (await getColumns(id)).find((c: { key: string }) => c.key === key);
 
 /** Index rows as the database holds them: [record, column key, num, str, trunc], sorted. */
-async function indexRows(databaseId: number) {
+async function indexRows(databaseId: string) {
   const [rows] = (await db().execute(sql`
-    SELECT r.id AS record_id, c.\`key\` AS col, ri.num, ri.str, ri.trunc
+    SELECT BIN_TO_UUID(r.id) AS record_id, c.\`key\` AS col, ri.num, ri.str, ri.trunc
     FROM record_index ri
     JOIN records r ON r.id = ri.record_id
     JOIN nf_columns c ON c.id = ri.column_id
-    WHERE r.database_id = ${databaseId}
+    WHERE r.database_id = ${uuidSql(databaseId)}
     ORDER BY r.id, c.\`key\``)) as unknown as [Record<string, unknown>[]];
-  return rows.map((r) => [Number(r.record_id), r.col, r.num === null ? null : Number(r.num), r.str, Number(r.trunc)]);
+  return rows.map((r) => [r.record_id, r.col, r.num === null ? null : Number(r.num), r.str, Number(r.trunc)]);
 }
 
 describe("no automatic indexing", () => {
@@ -89,7 +91,7 @@ describe("index endpoints", () => {
     const id = await seedCustomers();
     const subscribed = await col(id, "subscribed");
     expect((await call(columnIndex.PUT, { method: "PUT", params: { id, columnId: subscribed.id } })).status).toBe(400);
-    expect((await call(columnIndex.PUT, { method: "PUT", params: { id, columnId: 99999 } })).status).toBe(404);
+    expect((await call(columnIndex.PUT, { method: "PUT", params: { id, columnId: MISSING_ID } })).status).toBe(404);
   });
 
   it("records a failed build and lets it be retried", async () => {
@@ -128,7 +130,7 @@ describe("index maintenance", () => {
     });
     expect(res.data).toMatchObject({ inserted: 2, skippedCount: 2 });
     const rows = await call(query.POST, { method: "POST", params: { id }, json: { filter: and(cond("full_name", "contains", "Part")) } });
-    const ids = rows.data.records.map((r: { id: number }) => r.id).sort();
+    const ids = rows.data.records.map((r: { id: string }) => r.id).sort();
     expect(rows.data.records.map((r: { data: { full_name: string } }) => r.data.full_name).sort()).toEqual(["Pia Part", "Ran Part"]);
     const indexed = (await indexRows(id)).filter((r) => !before.has(r[0]));
     expect([...new Set(indexed.map((r) => r[0]))].sort()).toEqual(ids);
@@ -170,7 +172,7 @@ describe("index maintenance", () => {
     expect(found.data.records.map((r: { data: { full_name: string } }) => r.data.full_name)).toEqual(["Imp Two", "Imp One"]);
 
     await call(record.DELETE, { method: "DELETE", params: { id, recordId } });
-    await call(bulkDelete.POST, { method: "POST", params: { id }, json: { ids: found.data.records.map((r: { id: number }) => r.id) } });
+    await call(bulkDelete.POST, { method: "POST", params: { id }, json: { ids: found.data.records.map((r: { id: string }) => r.id) } });
     expect((await indexRows(id)).filter((r) => r[0] === recordId)).toEqual([]);
     expect(await indexRows(id)).toHaveLength(5 * 7); // the five seeded rows x seven indexed columns
   });

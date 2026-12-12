@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MISSING_ID } from "../helpers/ids";
 import { sql } from "drizzle-orm";
 import * as dbs from "@/app/api/databases/route";
 import * as views from "@/app/api/databases/[id]/views/route";
@@ -14,12 +15,12 @@ import { createUser } from "../helpers/auth";
 import { seedCustomers } from "../helpers/db";
 import { and, call, cond } from "../helpers/http";
 
-type Row = { id: number; data: Record<string, unknown>; viewData?: Record<string, unknown> };
-type Col = { id: number; key: string; name: string; type: string; options: string[]; position: number };
+type Row = { id: string; data: Record<string, unknown>; viewData?: Record<string, unknown> };
+type Col = { id: string; key: string; name: string; type: string; options: string[]; position: number };
 
-const mkView = (id: number, json: object) => call(views.POST, { method: "POST", params: { id }, json: { filter: and(), sorts: [], ...json } });
+const mkView = (id: string, json: object) => call(views.POST, { method: "POST", params: { id }, json: { filter: and(), sorts: [], ...json } });
 /** The rows a view shows: its saved filter, with its own columns. */
-const rows = async (id: number, viewId: number) => {
+const rows = async (id: string, viewId: string) => {
   const { filter } = (await call(view.GET, { params: { viewId } })).data;
   return (await call(query.POST, { method: "POST", params: { id }, json: { viewId, filter, pageSize: 50 } })).data.records as Row[];
 };
@@ -29,7 +30,7 @@ const valueCount = async () => Number(((await db().execute(sql`SELECT COUNT(*) A
 /** "Paid" (Pro + Enterprise) with a "Replied" choice column: An and Chi said Yes, Dung said No. */
 async function setup() {
   const id = await seedCustomers();
-  const paid = (await mkView(id, { name: "Paid", filter: and(cond("plan", "is_any_of", ["Pro", "Enterprise"])) })).data.id as number;
+  const paid = (await mkView(id, { name: "Paid", filter: and(cond("plan", "is_any_of", ["Pro", "Enterprise"])) })).data.id as string;
   await call(viewColumns.POST, { method: "POST", params: { viewId: paid }, json: { name: "Replied", type: "select", options: ["Yes", "No"] } });
   await call(viewColumns.POST, { method: "POST", params: { viewId: paid }, json: { name: "Notes", type: "text" } });
   const all = await rows(id, paid);
@@ -66,7 +67,7 @@ describe("a view made as the next step of another", () => {
     const list = await rows(id, child.id);
     expect(names(list)).toEqual(["An Nguyen", "Chi Le"]);
     expect(list.find((r) => r.data.full_name === "An Nguyen")!.viewData).toMatchObject({ replied: "Yes", notes: "Call back" });
-    expect((await call(views.GET, { params: { id } })).data.find((v: { id: number }) => v.id === child.id).parentViewId).toBe(paid);
+    expect((await call(views.GET, { params: { id } })).data.find((v: { id: string }) => v.id === child.id).parentViewId).toBe(paid);
   });
 
   it("keeps the copies independent of the view they came from", async () => {
@@ -101,7 +102,7 @@ describe("a view made as the next step of another", () => {
 
   it("carries a full set of columns (the per-view limit) in one go", async () => {
     const id = await seedCustomers();
-    const a = (await mkView(id, { name: "A" })).data.id as number;
+    const a = (await mkView(id, { name: "A" })).data.id as string;
     for (let i = 0; i < MAX_VIEW_COLUMNS; i++) await call(viewColumns.POST, { method: "POST", params: { viewId: a }, json: { name: `C${i}`, type: "text" } });
     const child = (await mkView(id, { name: "B", fromViewId: a })).data;
     expect(child.columns).toHaveLength(MAX_VIEW_COLUMNS);
@@ -140,9 +141,9 @@ describe("a view made as the next step of another", () => {
 
   it("only starts from a view of the same database and workspace", async () => {
     const { id, paid } = await setup();
-    const other = (await call(dbs.POST, { method: "POST", json: { name: "Other", columns: [{ name: "Name", type: "text" }] } })).data.id as number;
+    const other = (await call(dbs.POST, { method: "POST", json: { name: "Other", columns: [{ name: "Name", type: "text" }] } })).data.id as string;
     expect((await mkView(other, { name: "X", fromViewId: paid })).status).toBe(400);
-    expect((await mkView(id, { name: "X", fromViewId: 999999 })).status).toBe(404);
+    expect((await mkView(id, { name: "X", fromViewId: MISSING_ID })).status).toBe(404);
 
     const intruder = await createUser("intruder@example.com");
     const theirDb = await seedCustomers({ workspaceId: intruder.workspaceId });

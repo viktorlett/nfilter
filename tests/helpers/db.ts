@@ -43,7 +43,7 @@ export const CUSTOMERS: RecordData[] = [
  * indexable column after the rows are in and waits for the build (a backfill); `"before-rows"` turns the
  * indexes on while the database is empty, so the rows are indexed as they are written.
  */
-export async function seedCustomers(opts: { indexed?: boolean | "before-rows"; workspaceId?: number } = {}): Promise<number> {
+export async function seedCustomers(opts: { indexed?: boolean | "before-rows"; workspaceId?: string } = {}): Promise<string> {
   const id = await createDatabase(opts.workspaceId ?? testUser().workspaceId, {
     name: "Customers",
     description: "test",
@@ -56,7 +56,7 @@ export async function seedCustomers(opts: { indexed?: boolean | "before-rows"; w
 }
 
 /** Turns every index off, for tests of the plain JSON query path. */
-export async function setAllIndexes(databaseId: number, on: boolean) {
+export async function setAllIndexes(databaseId: string, on: boolean) {
   const { disableIndex } = await import("@/lib/indexing");
   for (const c of await getColumns(databaseId)) {
     if (on) await enableIndex(c.id).catch(() => {});
@@ -65,7 +65,7 @@ export async function setAllIndexes(databaseId: number, on: boolean) {
 }
 
 /** Makes sure every indexable column of the database is indexed and the background build has finished. */
-export async function buildAllIndexes(databaseId: number) {
+export async function buildAllIndexes(databaseId: string) {
   for (const c of await getColumns(databaseId)) if (isIndexable(c.type)) await enableIndex(c.id);
   await runPendingJobs();
   const cols = await getColumns(databaseId);

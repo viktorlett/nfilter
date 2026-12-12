@@ -2,7 +2,9 @@ import "server-only";
 import { and, asc, count, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { columns as columnsT, databases, recordIndex, records, viewCellValues, viewColumns as viewColumnsT, viewForms, views as viewsT } from "@/db/schema";
 import { db, type Tx } from "./db";
-import { clearIndexRows, refreshIndexRows, jsonPath } from "./indexing";
+import { clearIndexRows, maintained, refreshIndexRows, jsonPath } from "./indexing";
+import { uuidv7 } from "./uuid";
+import { uuidSql } from "./uuid-sql";
 import { badRequest, conflict, notFound } from "./errors";
 import { columnNamesFromHeader } from "./column-type";
 import { compileFilter, compileScope, compileSort, indexedSortColumn } from "./filters";
@@ -58,8 +60,8 @@ export const toViewForm = (r: typeof viewForms.$inferSelect): ViewForm => ({
   createdAt: r.createdAt,
 });
 
-async function loadViewForms(viewIds: number[]): Promise<Map<number, ViewForm[]>> {
-  const out = new Map<number, ViewForm[]>(viewIds.map((id) => [id, []]));
+async function loadViewForms(viewIds: string[]): Promise<Map<string, ViewForm[]>> {
+  const out = new Map<string, ViewForm[]>(viewIds.map((id) => [id, []]));
   if (!viewIds.length) return out;
   const rows = await db().select().from(viewForms).where(inArray(viewForms.viewId, viewIds)).orderBy(asc(viewForms.id));
   for (const r of rows) out.get(r.viewId)!.push(toViewForm(r));
@@ -67,7 +69,7 @@ async function loadViewForms(viewIds: number[]): Promise<Map<number, ViewForm[]>
 }
 
 /** View columns look like database columns to filters, the grid and value parsing; they are never required or indexed. */
-const toViewColumn = (r: ViewColumnRow, databaseId: number): Column => ({
+const toViewColumn = (r: ViewColumnRow, databaseId: string): Column => ({
   id: r.id,
   databaseId,
   viewId: r.viewId,
@@ -85,7 +87,7 @@ const dedupe = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Bool
 
 // ---------- databases ----------
 
-export async function listDatabases(workspaceId: number): Promise<DatabaseSummary[]> {
+export async function listDatabases(workspaceId: string): Promise<DatabaseSummary[]> {
   const rows = await db()
     .select({
       id: databases.id,
@@ -103,7 +105,7 @@ export async function listDatabases(workspaceId: number): Promise<DatabaseSummar
   return rows.map((r) => ({ ...r, recordCount: Number(r.recordCount), viewCount: Number(r.viewCount) }));
 }
 
-export async function getColumns(databaseId: number): Promise<Column[]> {
+export async function getColumns(databaseId: string): Promise<Column[]> {
   const rows = await db()
     .select()
     .from(columnsT)
@@ -112,7 +114,7 @@ export async function getColumns(databaseId: number): Promise<Column[]> {
   return rows.map(toColumn);
 }
 
-export async function getDatabase(id: number): Promise<DatabaseDetail> {
+export async function getDatabase(id: string): Promise<DatabaseDetail> {
   const [row] = await db().select().from(databases).where(eq(databases.id, id));
   if (!row) throw notFound("Database not found");
   const [cols, vs] = await Promise.all([getColumns(id), listViews(id)]);
@@ -127,7 +129,7 @@ function uniqueKey(name: string, taken: Set<string>): string {
   return key;
 }
 
-async function insertColumn(tx: Tx, databaseId: number, col: ColumnInput, key: string, position: number) {
+async function insertColumn(tx: Tx, databaseId: string, col: ColumnInput, key: string, position: number) {
   await tx.insert(columnsT).values({
     databaseId,
     name: col.name,
@@ -140,9 +142,9 @@ async function insertColumn(tx: Tx, databaseId: number, col: ColumnInput, key: s
 }
 
 export async function createDatabase(
-  workspaceId: number,
+  workspaceId: string,
   input: { name: string; description?: string | null; columns: ColumnInput[] },
-): Promise<number> {
+): Promise<string> {
   const names = input.columns.map((c) => c.name.toLowerCase());
   const dup = names.find((n, i) => names.indexOf(n) !== i);
   if (dup) throw badRequest(`Column name "${dup}" is used twice`);
@@ -159,7 +161,7 @@ export async function createDatabase(
   return databaseId;
 }
 
-export async function updateDatabase(id: number, input: { name?: string; description?: string | null }) {
+export async function updateDatabase(id: string, input: { name?: string; description?: string | null }) {
   await getDatabase(id);
   const set: Partial<typeof databases.$inferInsert> = {};
   if (input.name !== undefined) set.name = input.name;
@@ -167,12 +169,12 @@ export async function updateDatabase(id: number, input: { name?: string; descrip
   if (Object.keys(set).length) await db().update(databases).set(set).where(eq(databases.id, id));
 }
 
-const touch = (databaseId: number) =>
+const touch = (databaseId: string) =>
   db().update(databases).set({ updatedAt: sql`CURRENT_TIMESTAMP` }).where(eq(databases.id, databaseId));
 
 // ---------- columns ----------
 
-async function countRecords(databaseId: number, where?: SQL): Promise<number> {
+async function countRecords(databaseId: string, where?: SQL): Promise<number> {
   const [{ n }] = await db()
     .select({ n: count() })
     .from(records)
@@ -181,7 +183,7 @@ async function countRecords(databaseId: number, where?: SQL): Promise<number> {
 }
 
 /** Every view column of a database, with its view's name (for clash checks between the two kinds of column). */
-async function allViewColumns(databaseId: number) {
+async function allViewColumns(databaseId: string) {
   return db()
     .select({ id: viewColumnsT.id, key: viewColumnsT.key, name: viewColumnsT.name, viewName: viewsT.name })
     .from(viewColumnsT)
@@ -190,12 +192,12 @@ async function allViewColumns(databaseId: number) {
 }
 
 /** A database column is visible in every view, so its name can't be taken by any view's own column. */
-async function assertNoViewColumnNamed(databaseId: number, name: string) {
+async function assertNoViewColumnNamed(databaseId: string, name: string) {
   const clash = (await allViewColumns(databaseId)).find((c) => c.name.toLowerCase() === name.toLowerCase());
   if (clash) throw badRequest(`A column named "${name}" already exists in the view "${clash.viewName}"`);
 }
 
-export async function addColumn(databaseId: number, col: ColumnInput): Promise<Column> {
+export async function addColumn(databaseId: string, col: ColumnInput): Promise<Column> {
   const existing = (await getDatabase(databaseId)).columns;
   if (existing.some((c) => c.name.toLowerCase() === col.name.toLowerCase())) {
     throw badRequest(`A column named "${col.name}" already exists`);
@@ -213,14 +215,14 @@ export async function addColumn(databaseId: number, col: ColumnInput): Promise<C
 
 /**
  * Text columns for a CSV header, for a database that has no columns yet: one per header position, names made
- * unique (also against the views' own columns) and keys that clash with nothing. Not saved: ids are negative.
+ * unique (also against the views' own columns) and keys that clash with nothing. Not saved: ids are "draft-N".
  */
-export async function draftColumnsFromHeader(databaseId: number, header: string[]): Promise<Column[]> {
+export async function draftColumnsFromHeader(databaseId: string, header: string[]): Promise<Column[]> {
   const viewCols = await allViewColumns(databaseId);
   const names = columnNamesFromHeader(header, viewCols.map((c) => c.name));
   const taken = new Set(viewCols.map((c) => c.key));
   return names.map((name, i) => ({
-    id: -(i + 1),
+    id: `draft-${i + 1}`,
     databaseId,
     name,
     key: uniqueKey(name, taken),
@@ -234,7 +236,7 @@ export async function draftColumnsFromHeader(databaseId: number, header: string[
 }
 
 /** Saves the drafted columns, with their keys. 409 if the database got columns in the meantime. */
-export async function createDraftColumns(databaseId: number, drafts: Column[]): Promise<Column[]> {
+export async function createDraftColumns(databaseId: string, drafts: Column[]): Promise<Column[]> {
   await db().transaction(async (tx) => {
     await tx.select({ id: databases.id }).from(databases).where(eq(databases.id, databaseId)).for("update");
     const [{ n }] = await tx.select({ n: count() }).from(columnsT).where(eq(columnsT.databaseId, databaseId));
@@ -245,8 +247,8 @@ export async function createDraftColumns(databaseId: number, drafts: Column[]): 
 }
 
 export async function updateColumn(
-  databaseId: number,
-  columnId: number,
+  databaseId: string,
+  columnId: string,
   input: { name?: string; required?: boolean; options?: string[]; position?: number },
 ) {
   const cols = await getColumns(databaseId);
@@ -272,7 +274,7 @@ export async function updateColumn(
   if (Object.keys(set).length) await db().update(columnsT).set(set).where(eq(columnsT.id, columnId));
 }
 
-export async function deleteColumn(databaseId: number, columnId: number) {
+export async function deleteColumn(databaseId: string, columnId: string) {
   const col = (await getColumns(databaseId)).find((c) => c.id === columnId);
   if (!col) throw notFound("Column not found");
   if (col.indexStatus !== "none") await clearIndexRows(columnId); // in batches, not one giant cascade
@@ -339,7 +341,7 @@ export interface QueryResult {
 }
 
 export async function queryRecords(
-  databaseId: number,
+  databaseId: string,
   opts: {
     filter?: FilterGroup;
     sorts?: SortRule[];
@@ -350,7 +352,7 @@ export async function queryRecords(
     /** true returns only the count (no rows), so the grid can show rows first and the count when it is ready */
     countOnly?: boolean;
     /** Read the rows for this view: its own columns can be filtered and sorted on, and come back in `viewData`. */
-    viewId?: number | null;
+    viewId?: string | null;
     /** Keep only the first N rows of `filter` in `sorts` order (a view's row limit). */
     limit?: number | null;
     /** Further sets of rows to stay inside. Default: the view's parent scope, if any. */
@@ -402,13 +404,13 @@ export async function queryRecords(
     rowsPromise,
     opts.includeTotal === false ? Promise.resolve({ total: null, totalCapped: false }) : cappedCount(where),
   ]);
-  const out: DataRecord[] = rows.map((r) => ({ ...r, id: Number(r.id) }));
+  const out: DataRecord[] = rows;
   if (opts.viewId) await attachViewData(out, viewCols);
   return { records: out, ...counted };
 }
 
 /** The view, checking that it belongs to the database. */
-async function viewOf(databaseId: number, viewId: number): Promise<View> {
+async function viewOf(databaseId: string, viewId: string): Promise<View> {
   const view = await getView(viewId);
   if (view.databaseId !== databaseId) throw notFound("View not found");
   return view;
@@ -432,7 +434,7 @@ async function attachViewData(rows: DataRecord[], viewCols: Column[]) {
       ),
     );
   const byRecord = new Map(rows.map((r) => [r.id, r]));
-  for (const v of values) byRecord.get(Number(v.recordId))!.viewData![byId.get(v.columnId)!] = v.value;
+  for (const v of values) byRecord.get(v.recordId)!.viewData![byId.get(v.columnId)!] = v.value;
 }
 
 /**
@@ -440,7 +442,7 @@ async function attachViewData(rows: DataRecord[], viewCols: Column[]) {
  * columns' values are folded into each record's `data`.
  */
 export async function* iterateRecords(
-  databaseId: number,
+  databaseId: string,
   filter: FilterGroup | undefined,
   sorts: SortRule[] | undefined,
   {
@@ -448,7 +450,7 @@ export async function* iterateRecords(
     viewId = null,
     limit = null,
     scopes,
-  }: { batchSize?: number; viewId?: number | null; limit?: number | null; scopes?: RowScope[] } = {},
+  }: { batchSize?: number; viewId?: string | null; limit?: number | null; scopes?: RowScope[] } = {},
 ): AsyncGenerator<DataRecord[]> {
   for (let page = 1; ; page++) {
     const { records: batch } = await queryRecords(databaseId, { filter, sorts, page, pageSize: batchSize, includeTotal: false, viewId, limit, scopes });
@@ -457,21 +459,21 @@ export async function* iterateRecords(
   }
 }
 
-export async function createRecord(databaseId: number, input: Record<string, unknown>): Promise<DataRecord> {
+export async function createRecord(databaseId: string, input: Record<string, unknown>): Promise<DataRecord> {
   const cols = await getColumns(databaseId);
   if (!cols.length) throw notFound("Database not found");
   const { data, errors } = validateRecord(cols, input);
   if (Object.keys(errors).length) throw badRequest("Some values are invalid", { fields: errors });
   const id = await db().transaction(async (tx) => {
     const [{ id }] = await tx.insert(records).values({ databaseId, data }).$returningId();
-    await refreshIndexRows(tx, cols, sql`${records.id} = ${id}`);
-    return Number(id);
+    await refreshIndexRows(tx, cols, eq(records.id, id)!);
+    return id;
   });
   await touch(databaseId);
   return { id, data, createdAt: new Date().toISOString() };
 }
 
-export async function updateRecord(databaseId: number, recordId: number, input: Record<string, unknown>) {
+export async function updateRecord(databaseId: string, recordId: string, input: Record<string, unknown>) {
   const cols = await getColumns(databaseId);
   const { data, errors } = validateRecord(cols, input, { partial: true });
   if (Object.keys(errors).length) throw badRequest("Some values are invalid", { fields: errors });
@@ -488,11 +490,11 @@ export async function updateRecord(databaseId: number, recordId: number, input: 
       .where(and(eq(records.id, recordId), eq(records.databaseId, databaseId)));
     if (!res.affectedRows) throw notFound("Row not found");
     const changed = new Set(Object.keys(data));
-    await refreshIndexRows(tx, cols.filter((c) => changed.has(c.key)), sql`${records.id} = ${recordId}`);
+    await refreshIndexRows(tx, cols.filter((c) => changed.has(c.key)), eq(records.id, recordId)!);
   });
 }
 
-export async function deleteRecords(databaseId: number, ids: number[]): Promise<number> {
+export async function deleteRecords(databaseId: string, ids: string[]): Promise<number> {
   if (!ids.length) return 0;
   const [res] = await db()
     .delete(records)
@@ -500,19 +502,16 @@ export async function deleteRecords(databaseId: number, ids: number[]): Promise<
   return res.affectedRows;
 }
 
-export async function insertRecords(databaseId: number, rows: RecordData[]): Promise<number> {
+export async function insertRecords(databaseId: string, rows: RecordData[]): Promise<number> {
   const cols = await getColumns(databaseId);
   await db().transaction(async (tx) => {
     for (let i = 0; i < rows.length; i += 500) {
-      const ids = (await tx.insert(records).values(rows.slice(i, i + 500).map((data) => ({ databaseId, data }))).$returningId()).map(
-        (r) => Number(r.id),
-      );
-      // One multi-row INSERT gets consecutive ids; the database_id check keeps this exact regardless.
-      await refreshIndexRows(
-        tx,
-        cols,
-        sql`${records.databaseId} = ${databaseId} AND ${records.id} BETWEEN ${Math.min(...ids)} AND ${Math.max(...ids)}`,
-      );
+      // Ids are made here (UUIDv7, increasing), so the batch's rows are known exactly for the index refresh.
+      const batch = rows.slice(i, i + 500).map((data) => ({ id: uuidv7(), databaseId, data }));
+      await tx.insert(records).values(batch);
+      if (maintained(cols).length) {
+        await refreshIndexRows(tx, cols, and(eq(records.databaseId, databaseId), inArray(records.id, batch.map((r) => r.id)))!);
+      }
     }
   });
   await touch(databaseId);
@@ -521,8 +520,8 @@ export async function insertRecords(databaseId: number, rows: RecordData[]): Pro
 
 // ---------- views ----------
 
-async function loadViewColumns(viewIds: number[], databaseId: number): Promise<Map<number, Column[]>> {
-  const out = new Map<number, Column[]>(viewIds.map((id) => [id, []]));
+async function loadViewColumns(viewIds: string[], databaseId: string): Promise<Map<string, Column[]>> {
+  const out = new Map<string, Column[]>(viewIds.map((id) => [id, []]));
   if (!viewIds.length) return out;
   const rows = await db()
     .select()
@@ -533,14 +532,14 @@ async function loadViewColumns(viewIds: number[], databaseId: number): Promise<M
   return out;
 }
 
-export async function listViews(databaseId: number): Promise<View[]> {
+export async function listViews(databaseId: string): Promise<View[]> {
   const rows = await db().select().from(viewsT).where(eq(viewsT.databaseId, databaseId)).orderBy(asc(viewsT.id));
   const ids = rows.map((r) => r.id);
   const [cols, forms] = await Promise.all([loadViewColumns(ids, databaseId), loadViewForms(ids)]);
   return rows.map((r) => toView(r, cols.get(r.id), forms.get(r.id)));
 }
 
-export async function getView(viewId: number): Promise<View> {
+export async function getView(viewId: string): Promise<View> {
   const [row] = await db().select().from(viewsT).where(eq(viewsT.id, viewId));
   if (!row) throw notFound("View not found");
   const [cols, forms] = await Promise.all([loadViewColumns([row.id], row.databaseId), loadViewForms([row.id])]);
@@ -548,7 +547,7 @@ export async function getView(viewId: number): Promise<View> {
 }
 
 /** Compiles once to reject filters that reference unknown columns before saving. */
-async function checkFilter(databaseId: number, filter?: FilterGroup, sorts?: SortRule[], viewCols: Column[] = []) {
+async function checkFilter(databaseId: string, filter?: FilterGroup, sorts?: SortRule[], viewCols: Column[] = []) {
   const cols = [...(await getColumns(databaseId)), ...viewCols];
   compileFilter(filter, cols);
   compileSort(sorts, cols);
@@ -561,7 +560,7 @@ export interface NewView {
   /** Keep only the first N rows (null or absent: every row). */
   rowLimit?: number | null;
   /** Make the view as the next step of this one: it inherits its filter, and by default its columns. */
-  fromViewId?: number;
+  fromViewId?: string;
   /** Copy the source view's own columns (default true). */
   carryColumns?: boolean;
   /** Also copy their values for every row, as a snapshot (default true). */
@@ -574,7 +573,7 @@ export interface NewView {
  * same keys (so conditions, sorts and placeholders on them keep working), optionally with their values.
  * The copies are independent: later changes to either view don't reach the other.
  */
-export async function createView(databaseId: number, input: NewView) {
+export async function createView(databaseId: string, input: NewView) {
   await getDatabase(databaseId);
   const { fromViewId, carryColumns = true, copyValues = true, ...fields } = input;
   if (fromViewId === undefined) {
@@ -606,16 +605,18 @@ export async function createView(databaseId: number, input: NewView) {
       })
       .$returningId();
     if (carryColumns && source.columns.length) {
-      // Set-based copies, so a column with values for every row of a big table is still one statement.
-      await tx.execute(sql`INSERT INTO nf_view_columns (view_id, name, \`key\`, type, options, position)
-        SELECT ${id}, name, \`key\`, type, options, position FROM nf_view_columns WHERE view_id = ${source.id}`);
+      // A view has at most MAX_VIEW_COLUMNS columns: copied one row each, with new ids made here.
+      await tx.insert(viewColumnsT).values(
+        source.columns.map((c) => ({ viewId: id, name: c.name, key: c.key, type: c.type, options: c.options, position: c.position })),
+      );
       if (copyValues) {
+        // Set-based, so a column with values for every row of a big table is still one statement.
         await tx.execute(sql`INSERT INTO nf_view_cell_values (column_id, record_id, value)
           SELECT n.id, v.record_id, v.value
           FROM nf_view_cell_values v
           JOIN nf_view_columns o ON o.id = v.column_id
-          JOIN nf_view_columns n ON n.view_id = ${id} AND n.\`key\` = o.\`key\`
-          WHERE o.view_id = ${source.id}`);
+          JOIN nf_view_columns n ON n.view_id = ${uuidSql(id)} AND n.\`key\` = o.\`key\`
+          WHERE o.view_id = ${uuidSql(source.id)}`);
       }
     }
     return id;
@@ -624,7 +625,7 @@ export async function createView(databaseId: number, input: NewView) {
 }
 
 export async function updateView(
-  viewId: number,
+  viewId: string,
   input: { name?: string; filter?: FilterGroup; sorts?: SortRule[]; rowLimit?: number | null },
 ): Promise<View> {
   const view = await getView(viewId);
@@ -644,7 +645,7 @@ export async function updateView(
 
 // ---------- view columns ----------
 
-export async function addViewColumn(viewId: number, col: ColumnInput): Promise<Column> {
+export async function addViewColumn(viewId: string, col: ColumnInput): Promise<Column> {
   const view = await getView(viewId);
   if (col.required) throw badRequest("View columns can't be required");
   if (view.columns.length >= MAX_VIEW_COLUMNS) throw badRequest(`A view can have at most ${MAX_VIEW_COLUMNS} columns of its own`);
@@ -662,8 +663,8 @@ export async function addViewColumn(viewId: number, col: ColumnInput): Promise<C
 }
 
 export async function updateViewColumn(
-  viewId: number,
-  columnId: number,
+  viewId: string,
+  columnId: string,
   input: { name?: string; required?: boolean; options?: string[]; position?: number },
 ): Promise<Column> {
   const view = await getView(viewId);
@@ -688,7 +689,7 @@ export async function updateViewColumn(
 }
 
 /** Deletes a view column, its values (cascade) and the view's filter conditions and sorts on it. */
-export async function deleteViewColumn(viewId: number, columnId: number) {
+export async function deleteViewColumn(viewId: string, columnId: string) {
   const view = await getView(viewId);
   const col = view.columns.find((c) => c.id === columnId);
   if (!col) throw notFound("Column not found");
@@ -702,11 +703,11 @@ export async function deleteViewColumn(viewId: number, columnId: number) {
  * Sets values of the view's own columns. Every cell is validated first (by its column's type) and nothing is
  * saved if any is invalid. An empty value clears the cell.
  */
-export async function setViewCells(viewId: number, cells: CellInput[]): Promise<number> {
+export async function setViewCells(viewId: string, cells: CellInput[]): Promise<number> {
   const view = await getView(viewId);
   const byKey = new Map(view.columns.map((c) => [c.key, c]));
   const errors: Record<string, string> = {};
-  const parsed: { columnId: number; recordId: number; value: CellValue }[] = [];
+  const parsed: { columnId: string; recordId: string; value: CellValue }[] = [];
   for (const [i, cell] of cells.entries()) {
     const col = byKey.get(cell.columnKey);
     if (!col) {
